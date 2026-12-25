@@ -14,6 +14,7 @@ TEST_DB = TEST_DIR / "krikbuzz.db"
 
 # These must be set before anything from `app` is imported.
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
+os.environ["SIMULATOR_ENABLED"] = "false"
 os.environ["JWT_SECRET_KEY"] = uuid.uuid4().hex + uuid.uuid4().hex
 
 from alembic import command  # noqa: E402

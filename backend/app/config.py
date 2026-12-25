@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     # Comma-separated list of frontend addresses.
     cors_origins: str = "http://localhost:5173"
 
+    # The always-running demo match. Off is useful for tests.
+    simulator_enabled: bool = True
+    demo_interval_seconds: float = Field(default=2.0, ge=0.2, le=3)
+    demo_overs: int = Field(default=20, ge=1, le=50)
+
     # Only used by create_admin.py.
     admin_email: Optional[str] = None
     admin_password: Optional[SecretStr] = None

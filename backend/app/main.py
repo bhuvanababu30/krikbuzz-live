@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -9,13 +9,19 @@ from app.migrations import require_current_schema
 from app.routes.auth_routes import router as auth_router
 from app.routes.match_route import router as match_router
 from app.routes.ball_route import router as ball_router
+from app.routes.simulation_route import router as simulation_router
+from app.simulator import simulator
+from app.websocket_manager import hub
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Alembic owns the tables, so stop early if a migration is missing.
     require_current_schema()
+    if settings.simulator_enabled:
+        simulator.start()
     yield
+    await simulator.stop()
 
 
 app = FastAPI(
@@ -37,6 +43,13 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(match_router)
 app.include_router(ball_router)
+app.include_router(simulation_router)
+
+
+# Anyone may watch. Nothing a client sends here is acted on.
+@app.websocket("/ws")
+async def live_feed(websocket: WebSocket):
+    await hub.serve(websocket)
 
 
 @app.get("/")

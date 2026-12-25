@@ -144,6 +144,46 @@ class MatchSummaryResponse(BaseModel):
     result: Optional[str]
 
 
+# LINE-UP AND SIMULATION SCHEMAS
+
+class Player(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, from_attributes=True)
+
+    name: str = Field(min_length=1, max_length=100)
+    is_bowler: bool = False
+
+
+class Lineups(BaseModel):
+    """Both teams in batting order."""
+    team1: list[Player] = Field(min_length=11, max_length=11)
+    team2: list[Player] = Field(min_length=11, max_length=11)
+
+    @model_validator(mode="after")
+    def check_players(self):
+        names = [player.name for player in self.team1 + self.team2]
+        if len(set(names)) != len(names):
+            raise ValueError("Every player needs a different name")
+        for team in (self.team1, self.team2):
+            if sum(player.is_bowler for player in team) < 5:
+                raise ValueError("Each team needs at least 5 bowlers")
+        return self
+
+
+class SimulateRequest(BaseModel):
+    # Leave `balls` out to play until the match ends.
+    balls: Optional[int] = Field(default=None, ge=1, le=1000)
+    interval_seconds: float = Field(default=2.0, ge=0.2, le=10)
+
+
+class SimulationResponse(BaseModel):
+    match_id: str
+    status: str
+    interval_seconds: float
+    balls_left: Optional[int]
+    error: Optional[str]
+    already_running: bool = False
+
+
 # BALL-BY-BALL SCORING SCHEMAS
 
 # Ways to be out on any fair delivery.
@@ -177,12 +217,30 @@ class BallCreate(BaseModel):
         Literal["wide", "no_ball", "bye", "leg_bye"]
     ] = None
 
+    non_striker: Optional[str] = Field(
+        default=None, min_length=1, max_length=100
+    )
+
     is_wicket: bool = False
     dismissal: Optional[str] = Field(default=None, max_length=100)
+    # Only needed for a run out. Otherwise it is always the striker.
+    dismissed_player: Optional[str] = Field(
+        default=None, min_length=1, max_length=100
+    )
     commentary: Optional[str] = Field(default=None, max_length=1000)
+
+    @property
+    def dismissal_kind(self) -> Optional[str]:
+        """The dismissal in one spelling, such as "run out"."""
+        if not self.dismissal:
+            return None
+        return self.dismissal.lower().replace("_", " ")
 
     @model_validator(mode="after")
     def check_cricket_rules(self):
+        if self.non_striker == self.batter:
+            raise ValueError("The two batters must be different")
+
         if self.extra_type == "wide" and self.runs_batter > 0:
             raise ValueError("Batter runs cannot be recorded on a wide")
 
@@ -200,12 +258,14 @@ class BallCreate(BaseModel):
         if not self.is_wicket:
             if self.dismissal:
                 raise ValueError("Dismissal type requires a wicket")
+            if self.dismissed_player:
+                raise ValueError("A dismissed player requires a wicket")
             return self
 
         if not self.dismissal:
             raise ValueError("Please specify the dismissal type")
 
-        kind = self.dismissal.lower().replace("_", " ")
+        kind = self.dismissal_kind
         if kind not in DISMISSALS:
             raise ValueError("Unknown dismissal type")
 
@@ -218,6 +278,15 @@ class BallCreate(BaseModel):
             self.runs_batter or self.extras
         ):
             raise ValueError(f"Runs cannot be scored when out {kind}")
+
+        if kind not in DISMISSALS_WITH_RUNS:
+            if self.dismissed_player not in (None, self.batter):
+                raise ValueError(f"Only the striker can be out {kind}")
+            self.dismissed_player = self.batter
+        elif self.dismissed_player and self.dismissed_player not in (
+            self.batter, self.non_striker
+        ):
+            raise ValueError("The dismissed player is not batting")
 
         return self
 
@@ -232,6 +301,7 @@ class BallResponse(BaseModel):
     ball_in_over: int
 
     batter: Optional[str]
+    non_striker: Optional[str]
     bowler: Optional[str]
 
     runs_batter: int
@@ -242,6 +312,8 @@ class BallResponse(BaseModel):
     is_legal: bool
     is_wicket: bool
     dismissal: Optional[str]
+    dismissed_player: Optional[str]
+    free_hit: bool
     commentary: Optional[str]
 
     model_config = ConfigDict(from_attributes=True)
@@ -287,6 +359,8 @@ class BattingStatsResponse(BaseModel):
     fours: int
     sixes: int
     strike_rate: float
+    is_out: bool
+    dismissal: Optional[str]
 
 
 # PLAYER BOWLING STATISTICS SCHEMA

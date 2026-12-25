@@ -5,14 +5,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Ball, ChatMessage, Match, Prediction, User
+from app.models import (
+    Ball, ChatMessage, Match, MatchPlayer, Prediction, Simulation, User
+)
 from app.schemas import (
     MatchCreate, MatchUpdate, MatchResponse, MatchSummaryResponse
 )
 from app.auth import get_current_user, get_current_admin
 from app.services.scoring import (
-    complete_innings as finish_innings, lock_match, resolve_cycle,
-    summarise_match
+    complete_innings as finish_innings, lock_match, require_manual_control,
+    resolve_cycle, summarise_match
 )
 
 
@@ -136,6 +138,7 @@ def update_match(
     current_admin: User = Depends(get_current_admin)
 ):
     match = lock_match(db, match_id)
+    require_manual_control(db, match_id)
 
     update_data = data.model_dump(exclude_unset=True)
 
@@ -195,15 +198,8 @@ def delete_match(
     db: Session = Depends(get_db),
     current_admin: User = Depends(get_current_admin)
 ):
-    match = db.query(Match).filter(
-        Match.id == match_id
-    ).first()
-
-    if not match:
-        raise HTTPException(
-            status_code=404,
-            detail="Match not found"
-        )
+    match = lock_match(db, match_id)
+    require_manual_control(db, match_id)
 
     history = [
         db.query(model).filter(model.match_id == match_id)
@@ -221,6 +217,10 @@ def delete_match(
 
     for query in history:
         query.delete(synchronize_session=False)
+    for model in (MatchPlayer, Simulation):
+        db.query(model).filter(model.match_id == match_id).delete(
+            synchronize_session=False
+        )
 
     db.delete(match)
     db.commit()

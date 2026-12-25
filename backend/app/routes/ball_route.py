@@ -17,6 +17,7 @@ from app.schemas import (
 )
 from app.auth import get_current_user, get_current_admin
 from app.services.scoring import record_ball, resolve_cycle
+from app.websocket_manager import hub
 
 router = APIRouter(prefix="/api/matches", tags=["Live Scoring"])
 
@@ -34,7 +35,7 @@ def add_ball(
     current_admin: User = Depends(get_current_admin)
 ):
     try:
-        return record_ball(db, match_id, data)
+        ball = record_ball(db, match_id, data)
     except OperationalError:
         # The database stayed locked, or went away. Nothing was saved.
         raise HTTPException(
@@ -42,6 +43,9 @@ def add_ball(
             detail="The delivery was not saved. Please submit it again.",
             headers={"Retry-After": "1"}
         )
+
+    hub.notify(match_id)
+    return ball
 
 
 # GET BALL HISTORY
@@ -246,6 +250,18 @@ def get_batting_stats(
     else:
         strike_rate = 0.0
 
+    # A batter can be run out without facing, so look at every wicket.
+    wicket = (
+        db.query(Ball)
+        .filter(
+            Ball.match_id == match_id,
+            Ball.cycle == cycle,
+            Ball.innings == innings,
+            Ball.dismissed_player == batter
+        )
+        .first()
+    )
+
     return {
         "match_id": match_id,
         "innings": innings,
@@ -254,7 +270,9 @@ def get_batting_stats(
         "balls_faced": balls_faced,
         "fours": fours,
         "sixes": sixes,
-        "strike_rate": strike_rate
+        "strike_rate": strike_rate,
+        "is_out": wicket is not None,
+        "dismissal": wicket.dismissal if wicket else None
     }
 
 
@@ -439,7 +457,7 @@ def get_match_commentary(
 
         elif ball.is_wicket:
             description = (
-                f"{ball.batter} is out. "
+                f"{ball.dismissed_player or ball.batter} is out. "
                 f"Dismissal: {ball.dismissal}."
             )
 

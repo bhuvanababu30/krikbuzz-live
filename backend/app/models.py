@@ -1,6 +1,6 @@
 from sqlalchemy import (
-    Column, Integer, String, Boolean, DateTime,
-    ForeignKey, Index, UniqueConstraint, Text
+    BigInteger, Column, Integer, String, Boolean, DateTime,
+    ForeignKey, Index, UniqueConstraint, Text, false
 )
 from datetime import datetime, timezone
 
@@ -57,7 +57,9 @@ class Ball(Base):
     over_number = Column(Integer, nullable=False)
     ball_in_over = Column(Integer, nullable=False)
 
+    # The batter is the striker, who faces the ball.
     batter = Column(String(100))
+    non_striker = Column(String(100))
     bowler = Column(String(100))
 
     runs_batter = Column(Integer, default=0)
@@ -69,6 +71,11 @@ class Ball(Base):
     is_legal = Column(Boolean, default=True)
     is_wicket = Column(Boolean, default=False)
     dismissal = Column(String(100))
+    # Empty for a wicket means the scorer did not say who was run out.
+    dismissed_player = Column(String(100))
+    free_hit = Column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
 
     commentary = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now)
@@ -113,3 +120,41 @@ class ChatMessage(Base):
 
     text = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now)
+
+
+class MatchPlayer(Base):
+    __tablename__ = "match_players"
+
+    id = Column(Integer, primary_key=True)
+    match_id = Column(String(50), ForeignKey("matches.id"), nullable=False)
+
+    team = Column(Integer, nullable=False)  # 1 or 2
+    position = Column(Integer, nullable=False)  # batting order, 1 to 11
+    name = Column(String(100), nullable=False)
+    is_bowler = Column(Boolean, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "match_id", "team", "position", name="unique_player_position"
+        ),
+        UniqueConstraint(
+            "match_id", "team", "name", name="unique_player_name"
+        ),
+    )
+
+
+class Simulation(Base):
+    """A match being scored automatically. See app/simulator.py."""
+    __tablename__ = "simulations"
+
+    match_id = Column(
+        String(50), ForeignKey("matches.id"), primary_key=True
+    )
+    status = Column(String(20), nullable=False)  # running, finished, failed
+    interval_ms = Column(Integer, nullable=False)
+    balls_left = Column(Integer)  # empty means until the match ends
+
+    # The server process scoring this match, and when its claim runs out.
+    owner = Column(String(40))
+    lease_until_ms = Column(BigInteger, default=0, nullable=False)
+    error = Column(String(300))

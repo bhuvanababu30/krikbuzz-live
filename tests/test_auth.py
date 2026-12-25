@@ -85,6 +85,10 @@ ADMIN_ONLY = [
     ("POST", "/api/matches/{id}/complete-innings", None),
     ("POST", "/api/matches/{id}/balls",
      {"innings": 1, "batter": "A", "bowler": "B"}),
+    ("POST", "/api/matches/{id}/simulate", {}),
+    ("GET", "/api/matches/{id}/simulate", None),
+    ("DELETE", "/api/matches/{id}/simulate", None),
+    ("PUT", "/api/matches/{id}/lineups", {}),
 ]
 
 
@@ -98,7 +102,7 @@ def test_admin_endpoints(client, fan, match, method, path, body):
 
 
 @pytest.mark.parametrize("path", [
-    "", "/{id}", "/{id}/summary", "/{id}/balls", "/{id}/score", "/{id}/commentary",
+    "", "/{id}", "/{id}/summary", "/{id}/lineups", "/{id}/balls", "/{id}/score", "/{id}/commentary",
     "/{id}/batting-stats?batter=A", "/{id}/bowling-stats?bowler=B",
 ])
 def test_reading_needs_a_login(client, match, path):
