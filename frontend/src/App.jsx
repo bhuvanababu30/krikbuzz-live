@@ -142,6 +142,20 @@ function ScorecardSection({ battingStats, bowlingStats, loading, error }) {
   )
 }
 
+// Shows the target while a chase is on, and the result once it is over.
+function MatchSituation({ summary }) {
+  if (!summary) return null
+
+  let text = ''
+  if (summary.result) {
+    text = summary.result
+  } else if (summary.target) {
+    text = `Target ${summary.target}: need ${summary.runs_required} from ${summary.balls_remaining} balls`
+  }
+
+  return text ? <p className="match-situation" role="status">{text}</p> : null
+}
+
 function App() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -153,6 +167,7 @@ function App() {
 
   const [score, setScore] = useState(null)
   const [commentary, setCommentary] = useState([])
+  const [summary, setSummary] = useState(null)
 
   const [battingStats, setBattingStats] = useState([])
   const [bowlingStats, setBowlingStats] = useState([])
@@ -186,6 +201,13 @@ function App() {
   const liveMatches = matches.filter(
     (match) => match.status?.toLowerCase() === 'live'
   )
+
+  // Keep the open match in the admin list, even after its last ball.
+  const scoringMatches = matches.filter(
+    (match) => match.status?.toLowerCase() === 'live' ||
+      match.id === selectedMatchId
+  )
+  const matchIsOver = selectedMatch?.status?.toLowerCase() === 'completed'
 
   const completedMatches = matches.filter(
     (match) => match.status?.toLowerCase() === 'completed'
@@ -238,7 +260,7 @@ function App() {
       Authorization: `Bearer ${token}`,
     }
 
-    const [scoreResponse, commentaryResponse] = await Promise.all([
+    const [scoreResponse, commentaryResponse, summaryResponse] = await Promise.all([
       axios.get(
         `${API_URL}/api/matches/${matchId}/score?innings=${selectedInnings}`,
         { headers }
@@ -247,10 +269,29 @@ function App() {
         `${API_URL}/api/matches/${matchId}/commentary?innings=${selectedInnings}`,
         { headers }
       ),
+      axios.get(`${API_URL}/api/matches/${matchId}/summary`, { headers }),
     ])
 
     setScore(scoreResponse.data)
     setCommentary(commentaryResponse.data)
+    setSummary(summaryResponse.data)
+
+    return summaryResponse.data
+  }
+
+  // A delivery can end the innings or the match, so follow the server.
+  function followMatch(latest) {
+    setMatches((current) => current.map((match) => (
+      match.id === latest.match_id
+        ? {
+            ...match,
+            status: latest.status,
+            current_innings: latest.current_innings,
+            cycle: latest.cycle,
+          }
+        : match
+    )))
+    setInnings(latest.current_innings)
   }
 
   // Restore an existing login session.
@@ -315,6 +356,7 @@ function App() {
       if (!user || !selectedMatchId || !selectedMatch) {
         setScore(null)
         setCommentary([])
+        setSummary(null)
         return
       }
 
@@ -327,7 +369,7 @@ function App() {
       try {
         const headers = { Authorization: `Bearer ${token}` }
 
-        const [scoreResponse, commentaryResponse] = await Promise.all([
+        const [scoreResponse, commentaryResponse, summaryResponse] = await Promise.all([
           axios.get(
             `${API_URL}/api/matches/${selectedMatchId}/score?innings=${innings}`,
             { headers }
@@ -336,16 +378,22 @@ function App() {
             `${API_URL}/api/matches/${selectedMatchId}/commentary?innings=${innings}`,
             { headers }
           ),
+          axios.get(
+            `${API_URL}/api/matches/${selectedMatchId}/summary`,
+            { headers }
+          ),
         ])
 
         if (!cancelled) {
           setScore(scoreResponse.data)
           setCommentary(commentaryResponse.data)
+          setSummary(summaryResponse.data)
         }
       } catch (err) {
         if (!cancelled) {
           setScore(null)
           setCommentary([])
+          setSummary(null)
           setScoringError(getErrorMessage(err))
         }
       } finally {
@@ -358,14 +406,14 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [user, selectedMatchId, innings, matches])
+  }, [user, selectedMatchId, selectedMatch, innings, matches])
 
   // Build the innings scorecards using the players found in ball history.
   useEffect(() => {
     let cancelled = false
 
     async function loadScorecards() {
-      if (!user || !selectedMatchId) {
+      if (!user || !selectedMatchId || !selectedMatch) {
         setBattingStats([])
         setBowlingStats([])
         return
@@ -380,7 +428,7 @@ function App() {
       try {
         const headers = { Authorization: `Bearer ${token}` }
         const ballsResponse = await axios.get(
-          `${API_URL}/api/matches/${selectedMatchId}/balls?innings=${innings}`,
+          `${API_URL}/api/matches/${selectedMatchId}/balls?innings=${innings}&cycle=${selectedMatch.cycle}`,
           { headers }
         )
 
@@ -432,7 +480,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [user, selectedMatchId, innings, matches, scorecardRefresh])
+  }, [user, selectedMatchId, selectedMatch, innings, matches, scorecardRefresh])
 
   // Login for both admin and fan accounts.
   async function handleLogin(event) {
@@ -572,7 +620,7 @@ function App() {
         }
       )
 
-      await loadLiveData(selectedMatchId, innings, token)
+      const latest = await loadLiveData(selectedMatchId, innings, token)
       setScorecardRefresh((current) => current + 1)
 
       setRuns(0)
@@ -581,7 +629,18 @@ function App() {
       setIsWicket(false)
       setDismissal('Bowled')
       setCommentaryText('')
-      setSuccessMessage('Delivery recorded successfully!')
+
+      if (latest.status === 'completed') {
+        setSuccessMessage(`Match completed. ${latest.result}`)
+        followMatch(latest)
+      } else if (latest.current_innings !== innings) {
+        setSuccessMessage(
+          `Innings completed. ${latest.innings[1].batting_team} need ${latest.target} to win.`
+        )
+        followMatch(latest)
+      } else {
+        setSuccessMessage('Delivery recorded successfully!')
+      }
     } catch (err) {
       setScoringError(getErrorMessage(err))
     } finally {
@@ -769,6 +828,8 @@ function App() {
                         <h3>{selectedMatch.team2}</h3>
                       </div>
 
+                      <MatchSituation summary={summary} />
+
                       <div className="innings-select">
                         <label htmlFor="fan-innings-select">
                           Select innings
@@ -799,7 +860,9 @@ function App() {
                             <strong>
                               {score.total_runs}/{score.wickets}
                             </strong>
-                            <small>Overs: {score.overs}</small>
+                            <small>
+                            Overs: {score.overs} / {selectedMatch.overs_limit}
+                          </small>
                           </div>
 
                           <div className="score-details">
@@ -1102,7 +1165,7 @@ function App() {
               <span className="live-indicator">LIVE PANEL</span>
             </div>
 
-            {liveMatches.length === 0 ? (
+            {scoringMatches.length === 0 ? (
               <div className="empty-state">
                 <p>There are no live matches available for scoring.</p>
               </div>
@@ -1118,7 +1181,7 @@ function App() {
                     value={selectedMatchId}
                     onChange={handleMatchChange}
                   >
-                    {liveMatches.map((match) => (
+                    {scoringMatches.map((match) => (
                       <option key={match.id} value={match.id}>
                         {match.team1} vs {match.team2}
                       </option>
@@ -1131,9 +1194,15 @@ function App() {
                     <div className="scoreboard-top">
                       <span>{selectedMatch.id}</span>
 
-                      <span className="live-indicator">
-                        <span className="live-dot" /> LIVE
-                      </span>
+                      {matchIsOver ? (
+                        <span className="match-status completed">
+                          completed
+                        </span>
+                      ) : (
+                        <span className="live-indicator">
+                          <span className="live-dot" /> LIVE
+                        </span>
+                      )}
                     </div>
 
                     <div className="scoreboard-teams">
@@ -1141,6 +1210,8 @@ function App() {
                       <span>vs</span>
                       <h3>{selectedMatch.team2}</h3>
                     </div>
+
+                    <MatchSituation summary={summary} />
 
                     <div className="innings-select">
                       <label htmlFor="innings-select">
@@ -1174,7 +1245,9 @@ function App() {
                             {score.total_runs}/{score.wickets}
                           </strong>
 
-                          <small>Overs: {score.overs}</small>
+                          <small>
+                            Overs: {score.overs} / {selectedMatch.overs_limit}
+                          </small>
                         </div>
 
                         <div className="score-details">
@@ -1376,7 +1449,7 @@ function App() {
                     <button
                       type="submit"
                       className="submit-ball-button"
-                      disabled={savingBall}
+                      disabled={savingBall || matchIsOver}
                     >
                       <CircleDot size={18} />
                       {savingBall ? 'Saving delivery...' : 'Save Delivery'}

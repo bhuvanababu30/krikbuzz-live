@@ -79,6 +79,7 @@ class MatchCreate(BaseModel):
     team2: str = Field(min_length=2, max_length=100)
     status: MatchStatus = "upcoming"
     current_innings: int = Field(default=1, ge=1, le=2)
+    overs_limit: int = Field(default=20, ge=1, le=50)
 
 
 class MatchUpdate(BaseModel):
@@ -88,6 +89,7 @@ class MatchUpdate(BaseModel):
     team2: Optional[str] = Field(default=None, min_length=2, max_length=100)
     status: Optional[MatchStatus] = None
     current_innings: Optional[int] = Field(default=None, ge=1, le=2)
+    overs_limit: Optional[int] = Field(default=None, ge=1, le=50)
 
     @field_validator("*")
     @classmethod
@@ -104,8 +106,42 @@ class MatchResponse(BaseModel):
     team2: str
     status: str
     current_innings: int
+    overs_limit: int
+    cycle: int
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# MATCH SUMMARY SCHEMAS
+
+class InningsSummary(BaseModel):
+    innings: int
+    batting_team: str
+    runs: int
+    wickets: int
+    legal_balls: int
+    overs: str
+    completed: bool
+    # target_reached, all_out or overs_complete. Empty while the innings is
+    # going, or if an admin closed it early.
+    end_reason: Optional[str]
+
+
+class MatchSummaryResponse(BaseModel):
+    match_id: str
+    cycle: int
+    status: str
+    current_innings: int
+    overs_limit: int
+    innings: list[InningsSummary]
+
+    # Set once the second innings starts.
+    target: Optional[int]
+    # Set only while the chase is on.
+    runs_required: Optional[int]
+    balls_remaining: Optional[int]
+    # Set once the match is over.
+    result: Optional[str]
 
 
 # BALL-BY-BALL SCORING SCHEMAS
@@ -190,6 +226,7 @@ class BallResponse(BaseModel):
     id: int
     match_id: str
     seq: int
+    cycle: int
     innings: int
     over_number: int
     ball_in_over: int

@@ -1,6 +1,6 @@
 from sqlalchemy import (
     Column, Integer, String, Boolean, DateTime,
-    ForeignKey, UniqueConstraint, Text
+    ForeignKey, Index, UniqueConstraint, Text
 )
 from datetime import datetime, timezone
 
@@ -31,6 +31,13 @@ class Match(Base):
     status = Column(String(30), default="live")
     current_innings = Column(Integer, default=1)
 
+    overs_limit = Column(
+        Integer, default=20, server_default="20", nullable=False
+    )
+
+    # Goes up each time the demo match is replayed. Other matches stay on 1.
+    cycle = Column(Integer, default=1, server_default="1", nullable=False)
+
     # Sequence number of the newest ball. See app/services/scoring.py.
     last_seq = Column(Integer, default=0, server_default="0", nullable=False)
 
@@ -42,8 +49,10 @@ class Ball(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     match_id = Column(String(50), ForeignKey("matches.id"), nullable=False)
+    # Keeps increasing across innings and cycles.
     seq = Column(Integer, nullable=False)
 
+    cycle = Column(Integer, default=1, server_default="1", nullable=False)
     innings = Column(Integer, nullable=False)
     over_number = Column(Integer, nullable=False)
     ball_in_over = Column(Integer, nullable=False)
@@ -66,6 +75,7 @@ class Ball(Base):
 
     __table_args__ = (
         UniqueConstraint("match_id", "seq", name="unique_match_sequence"),
+        Index("ix_balls_match_cycle_innings", "match_id", "cycle", "innings"),
     )
 
 
@@ -76,6 +86,7 @@ class Prediction(Base):
     match_id = Column(String(50), ForeignKey("matches.id"), nullable=False)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
 
+    cycle = Column(Integer, default=1, server_default="1", nullable=False)
     innings = Column(Integer, nullable=False)
     over = Column(Integer, nullable=False)
     bucket = Column(String(10), nullable=False)
@@ -87,7 +98,7 @@ class Prediction(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "match_id", "user_id", "innings", "over",
+            "match_id", "user_id", "cycle", "innings", "over",
             name="unique_user_prediction_per_over"
         ),
     )

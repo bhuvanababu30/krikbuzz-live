@@ -1,36 +1,71 @@
-"""Saving deliveries safely, even when several arrive at the same moment."""
+"""Saving deliveries and moving a match through its innings and cycles.
+
+Everything that changes a match starts with `lock_match`, so changes to the
+same match happen one at a time, even when several arrive together.
+"""
+from typing import Optional
+
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session
 
 from app.models import Ball, Match
 from app.schemas import BallCreate
+from app.services.match_rules import (
+    InningsTotals, chase_target, innings_end_reason, match_result
+)
+
+# The only match that is played again and again.
+DEMO_MATCH_ID = "demo"
 
 
-def record_ball(db: Session, match_id: str, data: BallCreate) -> Ball:
-    """Store one delivery and give it the next sequence number.
+def lock_match(db: Session, match_id: str) -> Match:
+    """Lock a match until the next commit or rollback, and read it fresh.
 
-    The first statement updates the match row, which makes the database lock
-    it (SQLite locks the whole file). Any other delivery for this match waits
-    here until we commit, so each one sees the balls saved before it. If a
-    check fails, the rollback also undoes the counter and leaves no gap.
+    Updating the row makes the database lock it (SQLite locks the whole
+    file), so anyone else changing this match waits here for us to finish.
     """
     # End any earlier read so this transaction starts with the lock.
     db.rollback()
 
+    found = db.execute(
+        update(Match)
+        .where(Match.id == match_id)
+        .values(last_seq=Match.last_seq)
+        .returning(Match.id)
+        .execution_options(synchronize_session=False)
+    ).scalar_one_or_none()
+
+    if found is None:
+        raise HTTPException(status_code=404, detail="Match not found")
+
+    return db.get(Match, match_id, populate_existing=True)
+
+
+def innings_totals(
+    db: Session, match_id: str, cycle: int, innings: int
+) -> InningsTotals:
+    row = db.query(
+        func.count(Ball.id),
+        func.coalesce(func.sum(Ball.total_runs), 0),
+        func.count(case((Ball.is_wicket.is_(True), 1))),
+        func.count(case((Ball.is_legal.is_(True), 1))),
+    ).filter(
+        Ball.match_id == match_id,
+        Ball.cycle == cycle,
+        Ball.innings == innings
+    ).one()
+    return InningsTotals(*row)
+
+
+def record_ball(db: Session, match_id: str, data: BallCreate) -> Ball:
+    """Store one delivery, and end the innings or match if it decides it.
+
+    The ball and any innings change are saved together or not at all. If a
+    check fails, nothing is saved and no sequence number is used up.
+    """
     try:
-        seq = db.execute(
-            update(Match)
-            .where(Match.id == match_id)
-            .values(last_seq=Match.last_seq + 1)
-            .returning(Match.last_seq)
-            .execution_options(synchronize_session=False)
-        ).scalar_one_or_none()
-
-        if seq is None:
-            raise HTTPException(status_code=404, detail="Match not found")
-
-        match = db.get(Match, match_id, populate_existing=True)
+        match = lock_match(db, match_id)
 
         if match.status == "completed":
             raise HTTPException(
@@ -44,37 +79,53 @@ def record_ball(db: Session, match_id: str, data: BallCreate) -> Ball:
                 detail="This is not the current innings"
             )
 
-        previous_legal_balls = (
-            db.query(Ball)
-            .filter(
-                Ball.match_id == match_id,
-                Ball.innings == data.innings,
-                Ball.is_legal.is_(True)
-            )
-            .count()
-        )
+        target = None
+        if data.innings == 2:
+            target = chase_target(innings_totals(db, match_id, match.cycle, 1))
 
-        penalty_runs = 1 if data.extra_type in ["wide", "no_ball"] else 0
+        before = innings_totals(db, match_id, match.cycle, data.innings)
+        if innings_end_reason(before, match.overs_limit, target):
+            # Possible for matches scored before these rules existed.
+            raise HTTPException(
+                status_code=400,
+                detail="This innings is already complete"
+            )
+
+        is_legal = data.extra_type not in ["wide", "no_ball"]
+        total_runs = data.runs_batter + data.extras + (0 if is_legal else 1)
+
+        match.last_seq += 1
+        match.status = "live"
 
         ball = Ball(
             match_id=match_id,
-            seq=seq,
+            cycle=match.cycle,
+            seq=match.last_seq,
             innings=data.innings,
-            over_number=previous_legal_balls // 6,
-            ball_in_over=(previous_legal_balls % 6) + 1,
+            over_number=before.legal_balls // 6,
+            ball_in_over=(before.legal_balls % 6) + 1,
             batter=data.batter,
             bowler=data.bowler,
             runs_batter=data.runs_batter,
             extras=data.extras,
             extra_type=data.extra_type,
-            total_runs=data.runs_batter + data.extras + penalty_runs,
-            is_legal=data.extra_type not in ["wide", "no_ball"],
+            total_runs=total_runs,
+            is_legal=is_legal,
             is_wicket=data.is_wicket,
             dismissal=data.dismissal,
             commentary=data.commentary
         )
-
         db.add(ball)
+
+        after = InningsTotals(
+            deliveries=before.deliveries + 1,
+            runs=before.runs + total_runs,
+            wickets=before.wickets + int(data.is_wicket),
+            legal_balls=before.legal_balls + int(is_legal),
+        )
+        if innings_end_reason(after, match.overs_limit, target):
+            _finish_innings(match)
+
         db.commit()
     except Exception:
         db.rollback()
@@ -82,3 +133,131 @@ def record_ball(db: Session, match_id: str, data: BallCreate) -> Ball:
 
     db.refresh(ball)
     return ball
+
+
+def _finish_innings(match: Match) -> None:
+    if match.current_innings == 1:
+        match.current_innings = 2
+    else:
+        match.status = "completed"
+
+
+def complete_innings(db: Session, match_id: str) -> Match:
+    """Close the current innings early, at an admin's request."""
+    seen = db.get(Match, match_id)
+    seen_position = seen and (seen.cycle, seen.current_innings, seen.status)
+
+    try:
+        match = lock_match(db, match_id)
+
+        if match.status == "completed":
+            raise HTTPException(
+                status_code=400,
+                detail="This match is already completed"
+            )
+
+        # A ball may have ended the innings while we waited for the lock.
+        # Continuing would close the next innings by mistake.
+        if seen_position[:2] != (match.cycle, match.current_innings):
+            raise HTTPException(
+                status_code=409,
+                detail="The innings has just changed. Refresh and try again."
+            )
+
+        _finish_innings(match)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    db.refresh(match)
+    return match
+
+
+def start_next_cycle(db: Session, match_id: str) -> Match:
+    """Start the finished demo match again as a new cycle.
+
+    Old balls are kept under their own cycle number, and `last_seq` is left
+    alone so sequence numbers keep increasing.
+    """
+    try:
+        match = lock_match(db, match_id)
+
+        if match.id != DEMO_MATCH_ID:
+            raise HTTPException(
+                status_code=400,
+                detail="Only the demo match can be replayed"
+            )
+        if match.status != "completed":
+            raise HTTPException(
+                status_code=400,
+                detail="The match must finish before it is replayed"
+            )
+
+        match.cycle += 1
+        match.current_innings = 1
+        match.status = "live"
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    db.refresh(match)
+    return match
+
+
+def resolve_cycle(match: Match, cycle: Optional[int]) -> int:
+    """Use the current cycle unless an earlier one is asked for."""
+    if cycle is None:
+        return match.cycle
+    if not 1 <= cycle <= match.cycle:
+        raise HTTPException(status_code=404, detail="Cycle not found")
+    return cycle
+
+
+def summarise_match(db: Session, match: Match, cycle: int) -> dict:
+    first = innings_totals(db, match.id, cycle, 1)
+    second = innings_totals(db, match.id, cycle, 2)
+
+    # Every cycle before the current one has finished.
+    is_current = cycle == match.cycle
+    status = match.status if is_current else "completed"
+    current_innings = match.current_innings if is_current else 2
+    completed = status == "completed"
+
+    target = chase_target(first) if current_innings == 2 else None
+    chasing = target is not None and not completed
+
+    def innings_summary(number, team, totals, innings_target):
+        return {
+            "innings": number,
+            "batting_team": team,
+            "runs": totals.runs,
+            "wickets": totals.wickets,
+            "legal_balls": totals.legal_balls,
+            "overs": f"{totals.legal_balls // 6}.{totals.legal_balls % 6}",
+            "completed": completed or number < current_innings,
+            "end_reason": innings_end_reason(
+                totals, match.overs_limit, innings_target),
+        }
+
+    return {
+        "match_id": match.id,
+        "cycle": cycle,
+        "status": status,
+        "current_innings": current_innings,
+        "overs_limit": match.overs_limit,
+        "innings": [
+            innings_summary(1, match.team1, first, None),
+            innings_summary(2, match.team2, second, target),
+        ],
+        "target": target,
+        "runs_required": max(target - second.runs, 0) if chasing else None,
+        "balls_remaining": (
+            max(match.overs_limit * 6 - second.legal_balls, 0)
+            if chasing else None
+        ),
+        "result": match_result(
+            match.team1, match.team2, first, second, match.overs_limit
+        ) if completed else None,
+    }

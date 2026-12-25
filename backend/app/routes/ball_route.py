@@ -16,7 +16,7 @@ from app.schemas import (
     CommentaryResponse
 )
 from app.auth import get_current_user, get_current_admin
-from app.services.scoring import record_ball
+from app.services.scoring import record_ball, resolve_cycle
 
 router = APIRouter(prefix="/api/matches", tags=["Live Scoring"])
 
@@ -45,7 +45,7 @@ def add_ball(
 
 
 # GET BALL HISTORY
-# Returns every ball after `since`, from both innings unless one is requested.
+# Returns every ball after `since`. Use `innings` and `cycle` to narrow it.
 @router.get(
     "/{match_id}/balls",
     response_model=BallListResponse
@@ -54,6 +54,7 @@ def get_match_balls(
     match_id: str,
     since: int = Query(default=0, ge=0),
     innings: Optional[int] = Query(default=None, ge=1, le=2),
+    cycle: Optional[int] = Query(default=None, ge=1),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -72,6 +73,11 @@ def get_match_balls(
     if innings is not None:
         query = query.filter(Ball.innings == innings)
 
+    if cycle is not None:
+        query = query.filter(
+            Ball.cycle == resolve_cycle(match, cycle)
+        )
+
     return {"balls": query.order_by(Ball.seq.asc()).all()}
 
 
@@ -83,6 +89,7 @@ def get_match_balls(
 def get_live_score(
     match_id: str,
     innings: int = 1,
+    cycle: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -96,10 +103,13 @@ def get_live_score(
     if innings not in [1, 2]:
         raise HTTPException(status_code=400, detail="Invalid innings")
 
+    cycle = resolve_cycle(match, cycle)
+
     balls = (
         db.query(Ball)
         .filter(
             Ball.match_id == match_id,
+            Ball.cycle == cycle,
             Ball.innings == innings
         )
         .order_by(Ball.seq.asc())
@@ -181,6 +191,7 @@ def get_batting_stats(
     match_id: str,
     batter: str,
     innings: int = 1,
+    cycle: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -194,10 +205,13 @@ def get_batting_stats(
     if innings not in [1, 2]:
         raise HTTPException(status_code=400, detail="Invalid innings")
 
+    cycle = resolve_cycle(match, cycle)
+
     balls = (
         db.query(Ball)
         .filter(
             Ball.match_id == match_id,
+            Ball.cycle == cycle,
             Ball.innings == innings,
             Ball.batter == batter
         )
@@ -253,6 +267,7 @@ def get_bowling_stats(
     match_id: str,
     bowler: str,
     innings: int = 1,
+    cycle: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -266,10 +281,13 @@ def get_bowling_stats(
     if innings not in [1, 2]:
         raise HTTPException(status_code=400, detail="Invalid innings")
 
+    cycle = resolve_cycle(match, cycle)
+
     balls = (
         db.query(Ball)
         .filter(
             Ball.match_id == match_id,
+            Ball.cycle == cycle,
             Ball.innings == innings,
             Ball.bowler == bowler
         )
@@ -355,6 +373,7 @@ def get_bowling_stats(
 def get_match_commentary(
     match_id: str,
     innings: int = 1,
+    cycle: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -374,10 +393,13 @@ def get_match_commentary(
             detail="Invalid innings"
         )
 
+    cycle = resolve_cycle(match, cycle)
+
     balls = (
         db.query(Ball)
         .filter(
             Ball.match_id == match_id,
+            Ball.cycle == cycle,
             Ball.innings == innings
         )
         .order_by(Ball.seq.asc())

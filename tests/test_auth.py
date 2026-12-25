@@ -98,7 +98,7 @@ def test_admin_endpoints(client, fan, match, method, path, body):
 
 
 @pytest.mark.parametrize("path", [
-    "", "/{id}", "/{id}/balls", "/{id}/score", "/{id}/commentary",
+    "", "/{id}", "/{id}/summary", "/{id}/balls", "/{id}/score", "/{id}/commentary",
     "/{id}/batting-stats?batter=A", "/{id}/bowling-stats?bowler=B",
 ])
 def test_reading_needs_a_login(client, match, path):

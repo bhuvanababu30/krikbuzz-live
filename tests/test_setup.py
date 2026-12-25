@@ -62,13 +62,16 @@ def test_old_database_is_upgraded_without_losing_data(new_db):
             "INSERT INTO balls (match_id, seq, innings, over_number, "
             "ball_in_over) VALUES ('played', ?, 1, 0, ?)",
             [(1, 1), (2, 2), (3, 3)])
-        before = db.execute("SELECT * FROM balls").fetchall()
+        columns = ", ".join(
+            row[1] for row in db.execute("PRAGMA table_info(balls)"))
+        before = db.execute(f"SELECT {columns} FROM balls").fetchall()
 
     result = run("-m", "alembic", "upgrade", "head", DATABASE_URL=url)
     assert result.returncode == 0, result.stderr
 
     with sqlite3.connect(path) as db:
-        assert db.execute("SELECT * FROM balls").fetchall() == before
+        assert db.execute(
+            f"SELECT {columns} FROM balls").fetchall() == before
         assert dict(db.execute("SELECT id, last_seq FROM matches")) == {
             "played": 3, "empty": 0}
 
@@ -119,3 +122,57 @@ def test_admin_script(new_db):
         ADMIN_PASSWORD="second-password-2")
     [(_, changed)] = admin_hash()
     assert changed != original
+
+
+# Migration 0003
+
+def test_cycle_migration_keeps_rows_and_can_be_undone(new_db):
+    path, url = new_db
+
+    def migrate(*args):
+        return run("-m", "alembic", *args, DATABASE_URL=url)
+
+    def rows():
+        return {
+            table: db.execute(f"SELECT {columns} FROM {table}").fetchall()
+            for table, columns in {
+                "matches": "id, team1, team2, last_seq",
+                "balls": "id, match_id, seq, innings, total_runs",
+                "predictions": "id, match_id, user_id, innings, over, "
+                               "bucket, points, scored",
+            }.items()
+        }
+
+    assert migrate("upgrade", "0002").returncode == 0
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO users (id, name, email, hashed_password, role)"
+                   " VALUES (1, 'U', 'u@example.com', 'x', 'fan')")
+        db.execute("INSERT INTO matches (id, team1, team2, last_seq)"
+                   " VALUES ('demo', 'A', 'B', 1)")
+        db.execute("INSERT INTO balls (match_id, seq, innings, over_number,"
+                   " ball_in_over, total_runs) VALUES ('demo', 1, 1, 0, 1, 4)")
+        db.execute("INSERT INTO predictions (match_id, user_id, innings, over,"
+                   " bucket, points, scored) VALUES ('demo',1,1,1,'6-10',10,1)")
+        before = rows()
+    assert len(before["predictions"]) == 1
+
+    result = migrate("upgrade", "0003")
+    assert result.returncode == 0, result.stderr
+    with sqlite3.connect(path) as db:
+        assert rows() == before
+        assert db.execute(
+            "SELECT overs_limit, cycle FROM matches").fetchall() == [(20, 1)]
+        for table in ("balls", "predictions"):
+            assert db.execute(
+                f"SELECT cycle FROM {table}").fetchall() == [(1,)]
+
+    result = migrate("downgrade", "0002")
+    assert result.returncode == 0, result.stderr
+    with sqlite3.connect(path) as db:
+        assert rows() == before
+
+    # Once a match has been replayed, undoing it would mix the scores.
+    assert migrate("upgrade", "0003").returncode == 0
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE matches SET cycle = 2")
+    assert migrate("downgrade", "0002").returncode != 0

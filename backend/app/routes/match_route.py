@@ -1,11 +1,19 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Ball, ChatMessage, Match, Prediction, User
-from app.schemas import MatchCreate, MatchUpdate, MatchResponse
+from app.schemas import (
+    MatchCreate, MatchUpdate, MatchResponse, MatchSummaryResponse
+)
 from app.auth import get_current_user, get_current_admin
+from app.services.scoring import (
+    complete_innings as finish_innings, lock_match, resolve_cycle,
+    summarise_match
+)
 
 
 router = APIRouter(
@@ -49,7 +57,8 @@ def create_match(
         team1=data.team1,
         team2=data.team2,
         status=data.status,
-        current_innings=data.current_innings
+        current_innings=data.current_innings,
+        overs_limit=data.overs_limit
     )
 
     db.add(match)
@@ -100,6 +109,24 @@ def get_match(
     return match
 
 
+# GET INNINGS TOTALS, TARGET AND RESULT (AUTHENTICATED USERS)
+@router.get("/{match_id}/summary", response_model=MatchSummaryResponse)
+def get_match_summary(
+    match_id: str,
+    cycle: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    match = db.query(Match).filter(
+        Match.id == match_id
+    ).first()
+
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+
+    return summarise_match(db, match, resolve_cycle(match, cycle))
+
+
 # UPDATE MATCH (ADMIN ONLY)
 @router.put("/{match_id}", response_model=MatchResponse)
 def update_match(
@@ -108,17 +135,19 @@ def update_match(
     db: Session = Depends(get_db),
     current_admin: User = Depends(get_current_admin)
 ):
-    match = db.query(Match).filter(
-        Match.id == match_id
-    ).first()
-
-    if not match:
-        raise HTTPException(
-            status_code=404,
-            detail="Match not found"
-        )
+    match = lock_match(db, match_id)
 
     update_data = data.model_dump(exclude_unset=True)
+
+    # Changing the limit later would rewrite results already decided.
+    if (
+        update_data.get("overs_limit", match.overs_limit) != match.overs_limit
+        and match.last_seq > 0
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="The overs limit cannot change after the first ball"
+        )
 
     for field, value in update_data.items():
         setattr(match, field, value)
@@ -142,52 +171,19 @@ def complete_innings(
     db: Session = Depends(get_db),
     current_admin: User = Depends(get_current_admin)
 ):
-    match = db.query(Match).filter(
-        Match.id == match_id
-    ).first()
-
-    if not match:
-        raise HTTPException(
-            status_code=404,
-            detail="Match not found"
-        )
+    match = finish_innings(db, match_id)
 
     if match.status == "completed":
-        raise HTTPException(
-            status_code=400,
-            detail="This match is already completed"
-        )
+        message = "Second innings completed. Match finished."
+    else:
+        message = "First innings completed. Second innings started."
 
-    if match.current_innings == 1:
-        match.current_innings = 2
-
-        db.commit()
-        db.refresh(match)
-
-        return {
-            "message": "First innings completed. Second innings started.",
-            "match_id": match_id,
-            "current_innings": match.current_innings,
-            "status": match.status
-        }
-
-    elif match.current_innings == 2:
-        match.status = "completed"
-
-        db.commit()
-        db.refresh(match)
-
-        return {
-            "message": "Second innings completed. Match finished.",
-            "match_id": match_id,
-            "current_innings": match.current_innings,
-            "status": match.status
-        }
-
-    raise HTTPException(
-        status_code=400,
-        detail="Invalid innings"
-    )
+    return {
+        "message": message,
+        "match_id": match_id,
+        "current_innings": match.current_innings,
+        "status": match.status
+    }
 
 
 # DELETE MATCH (ADMIN ONLY)
