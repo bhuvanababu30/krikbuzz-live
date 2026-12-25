@@ -1,0 +1,102 @@
+"""Shared test setup.
+
+The tests always use a temporary database. They never open backend/krikbuzz.db.
+"""
+import os
+import tempfile
+import uuid
+from pathlib import Path
+
+import pytest
+
+TEST_DIR = Path(tempfile.mkdtemp(prefix="krikbuzz-tests-"))
+TEST_DB = TEST_DIR / "krikbuzz.db"
+
+# These must be set before anything from `app` is imported.
+os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
+os.environ["JWT_SECRET_KEY"] = uuid.uuid4().hex + uuid.uuid4().hex
+os.chdir(TEST_DIR)
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.database import SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import User  # noqa: E402
+
+assert Path(engine.url.database).resolve() == TEST_DB.resolve(), (
+    "Refusing to run: the tests are not using the temporary database"
+)
+
+
+@pytest.fixture(scope="session")
+def client():
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _signup(client, name):
+    response = client.post("/api/auth/signup", json={
+        "email": f"{name}-{uuid.uuid4().hex[:8]}@example.com",
+        "password": "correct-horse-battery",
+        "name": name,
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return {"Authorization": f"Bearer {body['token']}"}, body["user"]["id"]
+
+
+@pytest.fixture(scope="session")
+def fan(client):
+    return _signup(client, "Fan")[0]
+
+
+@pytest.fixture(scope="session")
+def admin(client):
+    headers, user_id = _signup(client, "Admin")
+    with SessionLocal() as db:
+        db.get(User, user_id).role = "admin"
+        db.commit()
+    return headers
+
+
+class MatchHelper:
+    """A fresh match plus short helpers to score it over the real API."""
+
+    def __init__(self, client, admin, fan):
+        self.client, self.admin, self.fan = client, admin, fan
+        self.id = f"T_{uuid.uuid4().hex[:10]}"
+        response = client.post("/api/matches/", headers=admin, json={
+            "id": self.id, "team1": "Chennai", "team2": "Mumbai",
+            "status": "live",
+        })
+        assert response.status_code == 201, response.text
+
+    def post_ball(self, **fields):
+        body = {"innings": 1, "batter": "Bat A", "bowler": "Bowl A", **fields}
+        return self.client.post(
+            f"/api/matches/{self.id}/balls", json=body, headers=self.admin
+        )
+
+    def ball(self, **fields):
+        response = self.post_ball(**fields)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def get(self, path, **params):
+        response = self.client.get(
+            f"/api/matches/{self.id}/{path}", params=params, headers=self.fan
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def end_innings(self):
+        response = self.client.post(
+            f"/api/matches/{self.id}/complete-innings", headers=self.admin
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+
+@pytest.fixture
+def match(client, admin, fan):
+    return MatchHelper(client, admin, fan)
