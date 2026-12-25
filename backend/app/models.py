@@ -30,6 +30,10 @@ class Match(Base):
     team2 = Column(String(100), nullable=False)
     status = Column(String(30), default="live")
     current_innings = Column(Integer, default=1)
+
+    # Sequence number of the newest ball. See app/services/scoring.py.
+    last_seq = Column(Integer, default=0, server_default="0", nullable=False)
+
     created_at = Column(DateTime(timezone=True), default=utc_now)
 
 

@@ -31,3 +31,6 @@ Thumbs.db
 
 # Development tool runtime files
 .github/modernize/.runtime/
+
+# Test cache
+.pytest_cache/

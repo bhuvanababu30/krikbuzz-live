@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -24,7 +25,7 @@ def signup(
     data: SignupRequest,
     db: Session = Depends(get_db)
 ):
-    email = data.email.strip().lower()
+    email = data.email
 
     # Check whether email already exists
     existing_user = db.query(User).filter(
@@ -39,14 +40,22 @@ def signup(
 
     # Create new fan account
     user = User(
-        name=data.name.strip(),
+        name=data.name,
         email=email,
         hashed_password=hash_password(data.password),
         role="fan"
     )
 
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Someone registered the same email a moment earlier.
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Email already registered"
+        )
     db.refresh(user)
 
     # Generate JWT token

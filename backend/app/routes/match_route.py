@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Match, User
+from app.models import Ball, ChatMessage, Match, Prediction, User
 from app.schemas import MatchCreate, MatchUpdate, MatchResponse
 from app.auth import get_current_user, get_current_admin
 
@@ -14,8 +15,11 @@ router = APIRouter(
 
 
 # CREATE A NEW MATCH (ADMIN ONLY)
+# The address with a trailing slash still works for older clients.
+@router.post("/", include_in_schema=False, status_code=201,
+             response_model=MatchResponse)
 @router.post(
-    "/",
+    "",
     response_model=MatchResponse,
     status_code=status.HTTP_201_CREATED
 )
@@ -24,7 +28,7 @@ def create_match(
     db: Session = Depends(get_db),
     current_admin: User = Depends(get_current_admin)
 ):
-    if data.team1.strip().lower() == data.team2.strip().lower():
+    if data.team1.lower() == data.team2.lower():
         raise HTTPException(
             status_code=400,
             detail="Both teams cannot be the same"
@@ -41,22 +45,32 @@ def create_match(
         )
 
     match = Match(
-        id=data.id.strip(),
-        team1=data.team1.strip(),
-        team2=data.team2.strip(),
+        id=data.id,
+        team1=data.team1,
+        team2=data.team2,
         status=data.status,
         current_innings=data.current_innings
     )
 
     db.add(match)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Someone created the same match a moment earlier.
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Match ID already exists"
+        )
     db.refresh(match)
 
     return match
 
 
 # GET ALL MATCHES (AUTHENTICATED USERS)
-@router.get("/", response_model=list[MatchResponse])
+@router.get("/", include_in_schema=False,
+            response_model=list[MatchResponse])
+@router.get("", response_model=list[MatchResponse])
 def get_all_matches(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -107,9 +121,6 @@ def update_match(
     update_data = data.model_dump(exclude_unset=True)
 
     for field, value in update_data.items():
-        if isinstance(value, str):
-            value = value.strip()
-
         setattr(match, field, value)
 
     if match.team1.lower() == match.team2.lower():
@@ -180,9 +191,11 @@ def complete_innings(
 
 
 # DELETE MATCH (ADMIN ONLY)
+# A match with history is only deleted when the admin adds ?force=true.
 @router.delete("/{match_id}")
 def delete_match(
     match_id: str,
+    force: bool = False,
     db: Session = Depends(get_db),
     current_admin: User = Depends(get_current_admin)
 ):
@@ -195,6 +208,23 @@ def delete_match(
             status_code=404,
             detail="Match not found"
         )
+
+    history = [
+        db.query(model).filter(model.match_id == match_id)
+        for model in (Ball, Prediction, ChatMessage)
+    ]
+
+    if not force and any(query.first() for query in history):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This match has balls, predictions or chat messages. "
+                "Add ?force=true to delete them as well."
+            )
+        )
+
+    for query in history:
+        query.delete(synchronize_session=False)
 
     db.delete(match)
     db.commit()

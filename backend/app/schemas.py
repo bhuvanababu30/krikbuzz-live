@@ -1,14 +1,44 @@
-from typing import Optional, Literal
+import re
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import (
+    BaseModel, BeforeValidator, ConfigDict, Field, field_validator,
+    model_validator
+)
 
 
 # AUTHENTICATION SCHEMAS
+
+EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)+")
+
 
 class SignupRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     email: str = Field(min_length=5, max_length=255)
     password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not EMAIL_PATTERN.fullmatch(value):
+            raise ValueError("Enter a valid email address")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, value: str) -> str:
+        # bcrypt only uses the first 72 bytes and cannot store NUL.
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be 72 bytes or shorter")
+        if "\x00" in value:
+            raise ValueError("Password contains an invalid character")
+        return value
 
 
 class LoginRequest(BaseModel):
@@ -30,19 +60,42 @@ class AuthResponse(BaseModel):
 
 # MATCH SCHEMAS
 
+def _lowercase(value):
+    return value.strip().lower() if isinstance(value, str) else value
+
+
+MatchStatus = Annotated[
+    Literal["upcoming", "live", "completed"],
+    BeforeValidator(_lowercase)
+]
+
+
 class MatchCreate(BaseModel):
-    id: str = Field(min_length=1, max_length=50)
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    # The ID is used in URLs, so only URL-safe characters are allowed.
+    id: str = Field(min_length=1, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
     team1: str = Field(min_length=2, max_length=100)
     team2: str = Field(min_length=2, max_length=100)
-    status: str = "upcoming"
+    status: MatchStatus = "upcoming"
     current_innings: int = Field(default=1, ge=1, le=2)
 
 
 class MatchUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     team1: Optional[str] = Field(default=None, min_length=2, max_length=100)
     team2: Optional[str] = Field(default=None, min_length=2, max_length=100)
-    status: Optional[str] = None
+    status: Optional[MatchStatus] = None
     current_innings: Optional[int] = Field(default=None, ge=1, le=2)
+
+    @field_validator("*")
+    @classmethod
+    def reject_null(cls, value):
+        # Fields may be left out, but not cleared.
+        if value is None:
+            raise ValueError("This field cannot be null")
+        return value
 
 
 class MatchResponse(BaseModel):
@@ -57,13 +110,32 @@ class MatchResponse(BaseModel):
 
 # BALL-BY-BALL SCORING SCHEMAS
 
+# Ways to be out on any fair delivery.
+DISMISSALS = {
+    "bowled", "caught", "caught and bowled", "lbw", "stumped",
+    "hit wicket", "run out", "obstructing the field",
+}
+DISMISSALS_BY_EXTRA = {
+    "wide": {"stumped", "hit wicket", "run out", "obstructing the field"},
+    "no_ball": {"run out", "obstructing the field"},
+    "bye": {"run out", "obstructing the field"},
+    "leg_bye": {"run out", "obstructing the field"},
+}
+# Completed runs only count alongside these dismissals.
+DISMISSALS_WITH_RUNS = {"run out", "obstructing the field"}
+
+
 class BallCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     innings: int = Field(ge=1, le=2)
     batter: str = Field(min_length=1, max_length=100)
     bowler: str = Field(min_length=1, max_length=100)
 
     runs_batter: int = Field(default=0, ge=0, le=6)
-    extras: int = Field(default=0, ge=0)
+
+    # Runs on top of the automatic one-run penalty for a wide or no-ball.
+    extras: int = Field(default=0, ge=0, le=6)
 
     extra_type: Optional[
         Literal["wide", "no_ball", "bye", "leg_bye"]
@@ -71,7 +143,47 @@ class BallCreate(BaseModel):
 
     is_wicket: bool = False
     dismissal: Optional[str] = Field(default=None, max_length=100)
-    commentary: Optional[str] = None
+    commentary: Optional[str] = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_cricket_rules(self):
+        if self.extra_type == "wide" and self.runs_batter > 0:
+            raise ValueError("Batter runs cannot be recorded on a wide")
+
+        if self.extra_type in ["bye", "leg_bye"]:
+            if self.runs_batter > 0:
+                raise ValueError(
+                    "Byes and leg-byes cannot be counted as batter runs"
+                )
+            if self.extras == 0:
+                raise ValueError("Enter at least 1 bye or leg-bye run")
+
+        if self.extras > 0 and self.extra_type is None:
+            raise ValueError("Please specify the extra type")
+
+        if not self.is_wicket:
+            if self.dismissal:
+                raise ValueError("Dismissal type requires a wicket")
+            return self
+
+        if not self.dismissal:
+            raise ValueError("Please specify the dismissal type")
+
+        kind = self.dismissal.lower().replace("_", " ")
+        if kind not in DISMISSALS:
+            raise ValueError("Unknown dismissal type")
+
+        if kind not in DISMISSALS_BY_EXTRA.get(self.extra_type, DISMISSALS):
+            raise ValueError(
+                f"A batter cannot be out {kind} on this type of delivery"
+            )
+
+        if kind not in DISMISSALS_WITH_RUNS and (
+            self.runs_batter or self.extras
+        ):
+            raise ValueError(f"Runs cannot be scored when out {kind}")
+
+        return self
 
 
 class BallResponse(BaseModel):
@@ -87,6 +199,7 @@ class BallResponse(BaseModel):
 
     runs_batter: int
     extras: int
+    extra_type: Optional[str]
     total_runs: int
 
     is_legal: bool
@@ -95,6 +208,11 @@ class BallResponse(BaseModel):
     commentary: Optional[str]
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BallListResponse(BaseModel):
+    balls: list[BallResponse]
+
 
 # LIVE SCORE RESPONSE SCHEMA
 

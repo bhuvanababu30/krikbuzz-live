@@ -5,10 +5,19 @@ import {
 } from 'lucide-react'
 import './App.css'
 
-const API_URL = 'http://127.0.0.1:8000'
+const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 
 function getErrorMessage(error) {
-  return error.response?.data?.detail || error.message || 'Something went wrong.'
+  const detail = error.response?.data?.detail
+
+  // Validation errors (HTTP 422) arrive as a list of problems.
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => item.msg.replace(/^Value error, /, ''))
+      .join('. ')
+  }
+
+  return detail || error.message || 'Something went wrong.'
 }
 
 
@@ -184,7 +193,7 @@ function App() {
 
   // Fetch all matches for the logged-in user.
   async function fetchMatches(token) {
-    const response = await axios.get(`${API_URL}/api/matches/`, {
+    const response = await axios.get(`${API_URL}/api/matches`, {
       headers: { Authorization: `Bearer ${token}` },
     })
 
@@ -262,7 +271,7 @@ function App() {
         // Both admin and fan accounts are allowed.
         setUser(response.data)
 
-        const matchResponse = await axios.get(`${API_URL}/api/matches/`, {
+        const matchResponse = await axios.get(`${API_URL}/api/matches`, {
           headers: { Authorization: `Bearer ${token}` },
         })
 
@@ -371,12 +380,11 @@ function App() {
       try {
         const headers = { Authorization: `Bearer ${token}` }
         const ballsResponse = await axios.get(
-          `${API_URL}/api/matches/${selectedMatchId}/balls`,
+          `${API_URL}/api/matches/${selectedMatchId}/balls?innings=${innings}`,
           { headers }
         )
 
-        const inningsBalls = (Array.isArray(ballsResponse.data) ? ballsResponse.data : [])
-          .filter((ball) => Number(ball.innings) === Number(innings))
+        const inningsBalls = ballsResponse.data.balls
 
         const batters = [...new Set(
           inningsBalls.map((ball) => ball.batter).filter(Boolean)
@@ -1278,7 +1286,7 @@ function App() {
                         <input
                           type="number"
                           min="0"
-                          max="20"
+                          max="6"
                           value={extras}
                           onChange={(event) =>
                             setExtras(Number(event.target.value))

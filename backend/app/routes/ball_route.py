@@ -1,10 +1,14 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Ball, Match, User
 from app.schemas import (
     BallCreate,
+    BallListResponse,
     BallResponse,
     LiveScoreResponse,
     BattingStatsResponse,
@@ -12,6 +16,7 @@ from app.schemas import (
     CommentaryResponse
 )
 from app.auth import get_current_user, get_current_admin
+from app.services.scoring import record_ball
 
 router = APIRouter(prefix="/api/matches", tags=["Live Scoring"])
 
@@ -28,122 +33,27 @@ def add_ball(
     db: Session = Depends(get_db),
     current_admin: User = Depends(get_current_admin)
 ):
-    match = db.query(Match).filter(
-        Match.id == match_id
-    ).first()
-
-    if not match:
-        raise HTTPException(status_code=404, detail="Match not found")
-
-    if match.status == "completed":
+    try:
+        return record_ball(db, match_id, data)
+    except OperationalError:
+        # The database stayed locked, or went away. Nothing was saved.
         raise HTTPException(
-            status_code=400,
-            detail="Cannot add balls to a completed match"
+            status_code=503,
+            detail="The delivery was not saved. Please submit it again.",
+            headers={"Retry-After": "1"}
         )
-
-    if data.innings != match.current_innings:
-        raise HTTPException(
-            status_code=400,
-            detail="This is not the current innings"
-        )
-
-    extra_type = data.extra_type
-
-    if extra_type == "wide" and data.runs_batter > 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Batter runs cannot be recorded on a wide"
-        )
-
-    if extra_type in ["bye", "leg_bye"] and data.runs_batter > 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Byes and leg-byes cannot be counted as batter runs"
-        )
-
-    if data.extras > 0 and extra_type is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Please specify the extra type"
-        )
-
-    if data.is_wicket and not data.dismissal:
-        raise HTTPException(
-            status_code=400,
-            detail="Please specify the dismissal type"
-        )
-
-    if not data.is_wicket and data.dismissal:
-        raise HTTPException(
-            status_code=400,
-            detail="Dismissal type requires a wicket"
-        )
-
-    penalty_runs = (
-        1 if extra_type in ["wide", "no_ball"] else 0
-    )
-
-    total_runs = (
-        data.runs_batter + data.extras + penalty_runs
-    )
-
-    is_legal = extra_type not in ["wide", "no_ball"]
-
-    last_ball = (
-        db.query(Ball)
-        .filter(Ball.match_id == match_id)
-        .order_by(Ball.seq.desc())
-        .first()
-    )
-
-    seq = last_ball.seq + 1 if last_ball else 1
-
-    previous_legal_balls = (
-        db.query(Ball)
-        .filter(
-            Ball.match_id == match_id,
-            Ball.innings == data.innings,
-            Ball.is_legal.is_(True)
-        )
-        .count()
-    )
-
-    over_number = previous_legal_balls // 6
-    ball_in_over = (previous_legal_balls % 6) + 1
-
-    ball = Ball(
-        match_id=match_id,
-        seq=seq,
-        innings=data.innings,
-        over_number=over_number,
-        ball_in_over=ball_in_over,
-        batter=data.batter,
-        bowler=data.bowler,
-        runs_batter=data.runs_batter,
-        extras=data.extras,
-        extra_type=extra_type,
-        total_runs=total_runs,
-        is_legal=is_legal,
-        is_wicket=data.is_wicket,
-        dismissal=data.dismissal,
-        commentary=data.commentary
-    )
-
-    db.add(ball)
-    db.commit()
-    db.refresh(ball)
-
-    return ball
 
 
 # GET BALL HISTORY
+# Returns every ball after `since`, from both innings unless one is requested.
 @router.get(
     "/{match_id}/balls",
-    response_model=list[BallResponse]
+    response_model=BallListResponse
 )
 def get_match_balls(
     match_id: str,
-    innings: int = 1,
+    since: int = Query(default=0, ge=0),
+    innings: Optional[int] = Query(default=None, ge=1, le=2),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -154,20 +64,15 @@ def get_match_balls(
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
 
-    if innings not in [1, 2]:
-        raise HTTPException(status_code=400, detail="Invalid innings")
-
-    balls = (
-        db.query(Ball)
-        .filter(
-            Ball.match_id == match_id,
-            Ball.innings == innings
-        )
-        .order_by(Ball.seq.asc())
-        .all()
+    query = db.query(Ball).filter(
+        Ball.match_id == match_id,
+        Ball.seq > since
     )
 
-    return balls
+    if innings is not None:
+        query = query.filter(Ball.innings == innings)
+
+    return {"balls": query.order_by(Ball.seq.asc()).all()}
 
 
 # GET LIVE SCORE

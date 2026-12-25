@@ -1,4 +1,3 @@
-import os
 from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
@@ -8,18 +7,16 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.models import User
 
 
 # JWT CONFIGURATION
-SECRET_KEY = os.getenv(
-    "JWT_SECRET_KEY",
-    "REMOVED-SIGNING-KEY"
-)
+SECRET_KEY = settings.jwt_secret_key.get_secret_value()
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
 
 
 # PASSWORD HASHING
@@ -40,7 +37,11 @@ def hash_password(password: str) -> str:
 
 # VERIFY PASSWORD
 def verify_password(password: str, hashed_password: str) -> bool:
-    return password_context.verify(password, hashed_password)
+    try:
+        return password_context.verify(password, hashed_password)
+    except ValueError:
+        # For example, a password containing a NUL character.
+        return False
 
 
 # CREATE JWT ACCESS TOKEN

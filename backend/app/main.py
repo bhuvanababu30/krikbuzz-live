@@ -1,24 +1,33 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.database import Base, engine
-from app import models
+from app.config import settings
+from app.migrations import require_current_schema
 
 from app.routes.auth_routes import router as auth_router
 from app.routes.match_route import router as match_router
 from app.routes.ball_route import router as ball_router
 
-Base.metadata.create_all(bind=engine)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Alembic owns the tables, so stop early if a migration is missing.
+    require_current_schema()
+    yield
+
 
 app = FastAPI(
     title="Krikbuzz Live API",
     description="Real-time cricket match centre",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

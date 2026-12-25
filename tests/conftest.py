@@ -15,10 +15,12 @@ TEST_DB = TEST_DIR / "krikbuzz.db"
 # These must be set before anything from `app` is imported.
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
 os.environ["JWT_SECRET_KEY"] = uuid.uuid4().hex + uuid.uuid4().hex
-os.chdir(TEST_DIR)
 
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.config import BACKEND_DIR  # noqa: E402
 from app.database import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
@@ -30,6 +32,7 @@ assert Path(engine.url.database).resolve() == TEST_DB.resolve(), (
 
 @pytest.fixture(scope="session")
 def client():
+    command.upgrade(Config(str(BACKEND_DIR / "alembic.ini")), "head")
     with TestClient(app) as test_client:
         yield test_client
 
