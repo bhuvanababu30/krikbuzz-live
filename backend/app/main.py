@@ -49,6 +49,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Lets the website say how long to wait after too many messages.
+    expose_headers=["Retry-After"],
 )
 
 # Register API routes

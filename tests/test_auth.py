@@ -103,6 +103,7 @@ def test_admin_endpoints(client, fan, match, method, path, body):
 
 @pytest.mark.parametrize("path", [
     "", "/{id}", "/{id}/summary", "/{id}/lineups", "/{id}/leaderboard",
+    "/{id}/predictions",
     "/{id}/chat", "/{id}/balls", "/{id}/score", "/{id}/commentary",
     "/{id}/batting-stats?batter=A", "/{id}/bowling-stats?bowler=B",
 ])

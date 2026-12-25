@@ -1,0 +1,130 @@
+import { useCallback, useState } from 'react'
+import { Play, Square } from 'lucide-react'
+import { api, errorMessage, matchPath } from '../lib/api'
+import { useRemote } from '../lib/useRemote'
+import RecordBall from './RecordBall'
+import { ErrorState, FormMessage, Loading } from './States'
+
+const CHECK_EVERY_MS = 5000
+const STATUS = {
+  none: 'Not simulated yet', running: 'Running', finished: 'Stopped',
+  failed: 'Failed',
+}
+
+function Simulation({ matchId, game, simulation, onChange }) {
+  const [balls, setBalls] = useState('')
+  const [seconds, setSeconds] = useState(2)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState({})
+  const running = simulation.status === 'running'
+  const isDemo = matchId === 'demo'
+
+  async function send(request, success) {
+    setBusy(true)
+    setMessage({})
+    try {
+      onChange((await request()).data)
+      setMessage({ success })
+    } catch (error) {
+      setMessage({ error: errorMessage(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function start(event) {
+    event.preventDefault()
+    send(() => api.post(matchPath(matchId, '/simulate'), {
+      balls: balls ? Number(balls) : null,
+      interval_seconds: Number(seconds),
+    }), 'The simulation has started.')
+  }
+
+  return (
+    <section>
+      <h3>Match simulation</h3>
+      <dl className="facts">
+        <div>
+          <dt>Simulation</dt>
+          <dd><span className={`status ${running ? 'live' : ''}`}>
+            {STATUS[simulation.status]}
+          </span></dd>
+        </div>
+        <div><dt>Match</dt><dd>{game.status}</dd></div>
+        {running && (
+          <>
+            <div><dt>One ball every</dt><dd>{simulation.interval_seconds} s</dd></div>
+            <div><dt>Balls left</dt><dd>{simulation.balls_left ?? 'Until the end'}</dd></div>
+          </>
+        )}
+      </dl>
+      {simulation.error && <p className="message error">{simulation.error}</p>}
+
+      {isDemo ? (
+        <p className="hint">The demo match always runs, so it cannot be stopped.</p>
+      ) : running ? (
+        <button className="button danger" type="button" disabled={busy}
+          onClick={() => send(() => api.delete(matchPath(matchId, '/simulate')),
+            'The simulation has stopped.')}>
+          <Square size={15} aria-hidden="true" /> {busy ? 'Stopping…' : 'Stop simulation'}
+        </button>
+      ) : game.status === 'completed' ? (
+        <p className="hint">This match is over, so it cannot be simulated.</p>
+      ) : (
+        <form onSubmit={start} className="form-grid">
+          <div className="field">
+            <label htmlFor="sim-balls">Number of balls</label>
+            <input id="sim-balls" type="number" min={1} max={1000} value={balls}
+              placeholder="Until the match ends"
+              onChange={(event) => setBalls(event.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="sim-interval">Seconds between balls</label>
+            <input id="sim-interval" type="number" min={0.2} max={10} step={0.1}
+              required value={seconds}
+              onChange={(event) => setSeconds(event.target.value)} />
+          </div>
+          <button className="button" type="submit" disabled={busy}>
+            <Play size={15} aria-hidden="true" /> {busy ? 'Starting…' : 'Start simulation'}
+          </button>
+        </form>
+      )}
+      <FormMessage {...message} />
+    </section>
+  )
+}
+
+// The server also checks that the user is an admin, on every request.
+export default function AdminPanel({ match, game }) {
+  const fetcher = useCallback(async () => {
+    try {
+      return (await api.get(matchPath(match.id, '/simulate'))).data
+    } catch (error) {
+      if (error.response?.status === 404) return { status: 'none' }
+      throw error
+    }
+  }, [match.id])
+  const { data: simulation, error, reload, setData } = useRemote(
+    fetcher, { refreshKey: game.status, everyMs: CHECK_EVERY_MS })
+
+  if (!simulation) {
+    return error ? <ErrorState message={error} onRetry={reload} /> : <Loading />
+  }
+  return (
+    <>
+      <FormMessage error={error} />
+      <Simulation matchId={match.id} game={game} simulation={simulation}
+        onChange={setData} />
+      <section>
+        <h3>Record a delivery</h3>
+        {simulation.status === 'running' ? (
+          <p className="hint">The simulator is scoring this match. Stop it to score by hand.</p>
+        ) : game.status === 'completed' ? (
+          <p className="hint">This match is over.</p>
+        ) : (
+          <RecordBall matchId={match.id} game={game} />
+        )}
+      </section>
+    </>
+  )
+}

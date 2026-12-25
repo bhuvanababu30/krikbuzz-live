@@ -167,6 +167,12 @@ class PredictionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class MyPredictions(BaseModel):
+    match_id: str
+    cycle: int
+    predictions: list[PredictionResponse]
+
+
 class LeaderboardEntry(BaseModel):
     rank: int
     user_id: int

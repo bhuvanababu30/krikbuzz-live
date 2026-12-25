@@ -6,9 +6,9 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_fan, get_current_user
 from app.database import get_db
-from app.models import Match, User
+from app.models import Match, Prediction, User
 from app.schemas import (
-    LeaderboardResponse, PredictionCreate, PredictionResponse
+    LeaderboardResponse, MyPredictions, PredictionCreate, PredictionResponse
 )
 from app.services.predictions import get_leaderboard, save_prediction
 from app.services.scoring import resolve_cycle
@@ -36,6 +36,30 @@ def predict(
             detail="The prediction was not saved. Please try again.",
             headers={"Retry-After": "1"}
         )
+
+
+# GET MY OWN PREDICTIONS (AUTHENTICATED USERS)
+@router.get("/{match_id}/predictions", response_model=MyPredictions)
+def my_predictions(
+    match_id: str,
+    cycle: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    match = db.get(Match, match_id)
+    if match is None:
+        raise HTTPException(404, "Match not found")
+
+    cycle = resolve_cycle(match, cycle)
+    return {
+        "match_id": match_id,
+        "cycle": cycle,
+        "predictions": db.query(Prediction).filter(
+            Prediction.match_id == match_id,
+            Prediction.cycle == cycle,
+            Prediction.user_id == current_user.id
+        ).order_by(Prediction.innings, Prediction.over).all(),
+    }
 
 
 # RANK FANS BY POINTS (AUTHENTICATED USERS)

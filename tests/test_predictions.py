@@ -343,3 +343,34 @@ def test_points_are_ready_when_the_ball_is_broadcast(match, asha):
         while ws.receive_json()["seq"] < 6:
             pass
         assert points(match) == {"Asha": 10}
+
+
+# My own predictions
+
+def test_fans_see_only_their_own_predictions(match, asha):
+    [ravi] = new_fans("Ravi")
+    predict(match, asha, 2, "11+")
+    predict(match, asha, 1, "0-5")
+    predict(match, ravi, 1, "6-10")
+    bowl(match, 0, 0, 0, 0, 0, 1)
+
+    def mine(fan, **params):
+        return match.client.get(f"/api/matches/{match.id}/predictions",
+                                headers=fan, params=params)
+
+    body = mine(asha).json()
+    assert (body["match_id"], body["cycle"]) == (match.id, 1)
+    assert [(p["over"], p["bucket"], p["scored"], p["points"])
+            for p in body["predictions"]] == [
+        (1, "0-5", True, 10), (2, "11+", False, 0)]
+    assert [p["points"] for p in mine(ravi).json()["predictions"]] == [3]
+    assert mine(match.admin).json()["predictions"] == []
+    assert mine(asha, cycle=2).status_code == 404
+    assert match.client.get("/api/matches/missing/predictions",
+                            headers=asha).status_code == 404
+
+
+def test_the_website_can_read_how_long_to_wait(client):
+    response = client.get("/api/health", headers={
+        "Origin": settings.cors_origin_list[0]})
+    assert response.headers["access-control-expose-headers"] == "Retry-After"
