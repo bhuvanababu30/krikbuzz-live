@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emptyFeed, feedReducer, reconnectDelay } from './feed.js'
+import { emptyFeed, feedReducer, reconnectDelay, skipsBalls } from './feed.js'
 
 const ball = (seq, cycle = 1) => ({ seq, cycle, commentary: 'basic' })
 const run = (state, ...actions) => actions.reduce(feedReducer, state)
@@ -34,6 +34,17 @@ test('chat has no repeats and stays in order', () => {
   const chat = (n) => ({ type: 'chat', message: { chat_seq: n } })
   const state = run(ready, chat(2), chat(1), chat(2), chat(3))
   assert.deepEqual(state.chat.map((m) => m.chat_seq), [1, 2, 3])
+})
+
+test('only a gap inside a game means that balls are missing', () => {
+  const cursor = { ball: 10, cycle: 2 }
+  const next = (seq, cycle, ball_in_over = 1, innings = 1) => skipsBalls(
+    cursor, { seq, cycle, innings, over_number: 0, ball_in_over })
+  assert.equal(next(11, 2, 5), false)
+  assert.equal(next(12, 2), true)
+  assert.equal(next(500, 7), false) // the games in between were cleaned up
+  assert.equal(next(500, 7, 2), true)
+  assert.equal(next(500, 7, 1, 2), true)
 })
 
 test('waiting longer after each failure, up to a limit', () => {

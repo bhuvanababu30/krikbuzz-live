@@ -1,7 +1,9 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import DataError
 
 from app.commentator import commentator
 from app.config import settings
@@ -61,6 +63,14 @@ app.include_router(simulation_router)
 app.include_router(prediction_router)
 app.include_router(chat_router)
 app.include_router(ask_router)
+
+
+# PostgreSQL refuses some text that SQLite accepts, such as a NUL character.
+# That is a mistake in the request, not in the server.
+@app.exception_handler(DataError)
+def refuse_unstorable_value(_request, _error):
+    return JSONResponse(
+        {"detail": "The request contains a value that cannot be stored"}, 422)
 
 
 # Anyone may watch. Nothing a client sends here is acted on.

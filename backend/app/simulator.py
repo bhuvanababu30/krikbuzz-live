@@ -27,6 +27,7 @@ from app.services.ball_generator import (
     DEMO_TEAMS, default_lineup, next_ball
 )
 from app.services.player_rules import is_free_hit, read_innings
+from app.services.retention import delete_old_demo_games
 from app.services.scoring import (
     DEMO_MATCH_ID, add_ball, advance_cycle, get_lineup, innings_balls,
     lock_match
@@ -39,6 +40,7 @@ CHECK_SECONDS = 0.25       # how often to look for matches needing a scorer
 LEASE_MARGIN_MS = 700      # how late a ball may be before another takes over
 RETRY_SECONDS = 0.3
 MAX_FAILURES = 5
+CLEANUP_SECONDS = 600      # how often old demo games are deleted
 
 
 class LeaseLost(Exception):
@@ -268,15 +270,17 @@ class Simulator:
         self.owner = uuid.uuid4().hex
         self.rng = random.Random()
         self._supervisor: Optional[asyncio.Task] = None
+        self._cleaner: Optional[asyncio.Task] = None
         self._matches: dict[str, asyncio.Task] = {}
 
     def start(self) -> None:
         self._supervisor = asyncio.create_task(self._supervise())
+        self._cleaner = asyncio.create_task(self._clean_up())
 
     async def stop(self) -> None:
         if self._supervisor is None:
             return
-        tasks = [self._supervisor, *self._matches.values()]
+        tasks = [self._supervisor, self._cleaner, *self._matches.values()]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -302,6 +306,16 @@ class Simulator:
                 logger.exception("Simulator check failed; trying again")
                 await asyncio.sleep(1)
             await asyncio.sleep(CHECK_SECONDS)
+
+    async def _clean_up(self) -> None:
+        """Kept apart, so that a problem here cannot stop the scoring."""
+        while True:
+            await asyncio.sleep(CLEANUP_SECONDS)
+            try:
+                await asyncio.to_thread(
+                    delete_old_demo_games, settings.demo_keep_games)
+            except Exception:
+                logger.exception("Demo cleanup failed; trying again later")
 
     async def _score(self, match_id: str) -> None:
         loop = asyncio.get_running_loop()

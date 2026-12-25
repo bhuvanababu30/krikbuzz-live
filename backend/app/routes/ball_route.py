@@ -18,7 +18,9 @@ from app.schemas import (
 from app.auth import get_current_user, get_current_admin
 from app.services.commentary import basic_line
 from app.services.scorecard import CREDITED_DISMISSALS, dismissal_kind
-from app.services.scoring import record_ball, resolve_cycle
+from app.services.scoring import (
+    record_ball, resolve_cycle, resolve_stored_cycle
+)
 from app.websocket_manager import hub
 
 router = APIRouter(prefix="/api/matches", tags=["Live Scoring"])
@@ -58,7 +60,7 @@ def add_ball(
 )
 def get_match_balls(
     match_id: str,
-    since: int = Query(default=0, ge=0),
+    since: int = Query(default=0, ge=0, le=2**63 - 1),
     innings: Optional[int] = Query(default=None, ge=1, le=2),
     cycle: Optional[int] = Query(default=None, ge=1),
     db: Session = Depends(get_db),
@@ -110,7 +112,7 @@ def get_live_score(
     if innings not in [1, 2]:
         raise HTTPException(status_code=400, detail="Invalid innings")
 
-    cycle = resolve_cycle(match, cycle)
+    cycle = resolve_stored_cycle(db, match, cycle)
 
     balls = (
         db.query(Ball)
@@ -212,7 +214,7 @@ def get_batting_stats(
     if innings not in [1, 2]:
         raise HTTPException(status_code=400, detail="Invalid innings")
 
-    cycle = resolve_cycle(match, cycle)
+    cycle = resolve_stored_cycle(db, match, cycle)
 
     balls = (
         db.query(Ball)
@@ -302,7 +304,7 @@ def get_bowling_stats(
     if innings not in [1, 2]:
         raise HTTPException(status_code=400, detail="Invalid innings")
 
-    cycle = resolve_cycle(match, cycle)
+    cycle = resolve_stored_cycle(db, match, cycle)
 
     balls = (
         db.query(Ball)
@@ -403,7 +405,7 @@ def get_match_commentary(
         )
 
     hub.mark_viewed(match_id)
-    cycle = resolve_cycle(match, cycle)
+    cycle = resolve_stored_cycle(db, match, cycle)
 
     balls = (
         db.query(Ball)

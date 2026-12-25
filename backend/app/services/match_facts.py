@@ -18,7 +18,9 @@ from app.services.scorecard import (
     Batting, Bowling, batting_card, bowling_card, count, overs_text, totals,
     who_is_out
 )
-from app.services.scoring import describe_match, get_lineup, resolve_cycle
+from app.services.scoring import (
+    describe_match, get_lineup, is_stored, resolve_stored_cycle
+)
 
 LAST_BALLS = 6
 OLD_RESULTS = 10
@@ -124,9 +126,13 @@ def load_match(
         # Read up to one fixed ball, as more may be bowled meanwhile.
         last_seq = match.last_seq
         if cycle is not None:
-            wanted, missing = [resolve_cycle(match, cycle)], None
+            wanted, missing = [resolve_stored_cycle(db, match, cycle)], None
         else:
             wanted, missing = cycles_asked_for(question, match)
+            for number in wanted:
+                if not is_stored(db, match, number):
+                    missing = (f"There is no cycle {number} of this match "
+                               "stored any more.")
         # The current one helps with questions that compare.
         wanted = list(dict.fromkeys([*wanted, match.cycle]))[:MAX_CYCLES]
 

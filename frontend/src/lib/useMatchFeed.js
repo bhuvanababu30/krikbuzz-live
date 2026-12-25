@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useState } from 'react'
 import { api, errorMessage, liveUrl, matchPath } from './api'
-import { emptyFeed, feedReducer, reconnectDelay } from './feed'
+import { emptyFeed, feedReducer, reconnectDelay, skipsBalls } from './feed'
 
 const SUMMARY_EVERY_MS = 30000
 const NOT_FOUND = 4404
@@ -35,7 +35,7 @@ export function useMatchFeed(matchId) {
     let socket = null
     let timer = null
     let attempt = 0
-    const cursor = { ball: 0, chat: 0, commentary: 0 }
+    const cursor = { ball: 0, cycle: 1, chat: 0, commentary: 0 }
 
     async function refreshSummary() {
       try {
@@ -49,12 +49,13 @@ export function useMatchFeed(matchId) {
     function receive(message) {
       if (message.type === 'ball') {
         if (message.seq <= cursor.ball) return
-        if (message.seq > cursor.ball + 1) {
+        if (skipsBalls(cursor, message)) {
           // Something is missing, so reconnect and ask for it.
           socket.close()
           return
         }
         cursor.ball = message.seq
+        cursor.cycle = message.cycle
         dispatch({ type: 'ball', ball: message })
       } else if (message.type === 'commentary') {
         cursor.commentary = Math.max(cursor.commentary, message.commentary_seq)
@@ -99,6 +100,7 @@ export function useMatchFeed(matchId) {
         const loaded = await loadMatch(matchId)
         if (stopped) return
         cursor.ball = loaded.newest
+        cursor.cycle = loaded.summary.cycle
         cursor.chat = loaded.chat.at(-1)?.chat_seq ?? 0
         dispatch({ type: 'loaded', ...loaded })
         connect()

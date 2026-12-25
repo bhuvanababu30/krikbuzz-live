@@ -1,6 +1,7 @@
 """Shared test setup.
 
 The tests always use a temporary database. They never open backend/krikbuzz.db.
+See databases.py for running them on PostgreSQL.
 """
 import os
 import tempfile
@@ -8,14 +9,17 @@ import uuid
 from pathlib import Path
 
 import pytest
+from sqlalchemy import make_url
 
-TEST_DIR = Path(tempfile.mkdtemp(prefix="krikbuzz-tests-"))
-TEST_DB = TEST_DIR / "krikbuzz.db"
+from databases import new_database
+
+TEST_DB = new_database(Path(tempfile.mkdtemp(prefix="krikbuzz-tests-")))
 
 # These must be set before anything from `app` is imported.
-os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
+os.environ["DATABASE_URL"] = TEST_DB
 # Never call the real AI service, even if backend/.env has a key.
 os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["ENVIRONMENT"] = "development"
 os.environ["SIMULATOR_ENABLED"] = "false"
 os.environ["JWT_SECRET_KEY"] = uuid.uuid4().hex + uuid.uuid4().hex
 
@@ -32,7 +36,7 @@ from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
 from app.services.ai import ai  # noqa: E402
 
-assert Path(engine.url.database).resolve() == TEST_DB.resolve(), (
+assert engine.url.database == make_url(TEST_DB).database, (
     "Refusing to run: the tests are not using the temporary database"
 )
 

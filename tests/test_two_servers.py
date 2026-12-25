@@ -13,6 +13,7 @@ import pytest
 from websockets.sync.client import connect
 
 from app.config import BACKEND_DIR
+from databases import new_database
 
 
 def free_port():
@@ -26,7 +27,7 @@ def servers(tmp_path):
     env = {
         **os.environ, "SIMULATOR_ENABLED": "true", "DEMO_OVERS": "1",
         "DEMO_INTERVAL_SECONDS": "0.5",
-        "DATABASE_URL": f"sqlite:///{(tmp_path / 'live.db').as_posix()}",
+        "DATABASE_URL": new_database(tmp_path),
     }
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
                    cwd=BACKEND_DIR, env=env, check=True, capture_output=True)

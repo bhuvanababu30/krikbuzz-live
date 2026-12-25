@@ -22,6 +22,9 @@ from jose import jwt
 from browser import PROGRAM, Browser, Page, wait_until
 
 FRONTEND = Path(__file__).resolve().parent.parent
+sys.path.append(str(FRONTEND.parent / "tests"))
+from databases import new_database  # noqa: E402
+
 BACKEND = FRONTEND.parent / "backend"
 SECRET = uuid.uuid4().hex * 2
 PASSWORD = "correct-horse-battery"
@@ -62,17 +65,22 @@ class Site:
         self.url = f"http://127.0.0.1:{web_port}"
         self.env = {
             **os.environ, "JWT_SECRET_KEY": SECRET, "CORS_ORIGINS": self.url,
-            "DATABASE_URL": f"sqlite:///{(folder / 'e2e.db').as_posix()}",
+            "DATABASE_URL": new_database(folder),
             "ANTHROPIC_API_KEY": "stand-in", "SIMULATOR_ENABLED": "true",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{ai_port}",
             "DEMO_OVERS": "1", "DEMO_INTERVAL_SECONDS": "0.5",
         }
         built = os.environ.get("E2E_SITE") or build(folder / "built")
         shutil.copytree(built, folder / "site")
-        for file in (folder / "site" / "assets").glob("*.js"):
+        page = folder / "site" / "index.html"
+        assert "Content-Security-Policy" in page.read_text(encoding="utf-8")
+        for file in (page, *(folder / "site" / "assets").glob("*.js")):
             code = file.read_text(encoding="utf-8")
             assert ANY_API in code
-            file.write_text(code.replace(ANY_API, self.api), encoding="utf-8")
+            # The page also names the ws:// address.
+            file.write_text(code.replace(
+                ANY_API.split("//")[1], self.api.split("//")[1]),
+                encoding="utf-8")
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
                        cwd=BACKEND, env=self.env, check=True,
                        capture_output=True)

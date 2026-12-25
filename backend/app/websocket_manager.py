@@ -235,7 +235,7 @@ class LiveHub:
         since = websocket.query_params.get("since")
         chat_since = websocket.query_params.get("chatSince")
         commentary_since = websocket.query_params.get("commentarySince")
-        if not match_id or not all(
+        if not match_id or "\x00" in match_id or not all(
             value is None or (
                 value.isascii() and value.isdigit() and len(value) <= 18
             ) for value in (since, chat_since, commentary_since)

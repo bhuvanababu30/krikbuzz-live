@@ -3,7 +3,7 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.config import settings
 
-DATABASE_URL = settings.database_url
+DATABASE_URL = settings.sqlalchemy_url
 IS_SQLITE = DATABASE_URL.startswith("sqlite")
 
 if IS_SQLITE:
@@ -18,7 +18,18 @@ if IS_SQLITE:
         # SQLite ignores foreign keys unless each connection asks for them.
         connection.execute("PRAGMA foreign_keys=ON")
 else:
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    engine = create_engine(
+        DATABASE_URL,
+        # Hosted databases close idle connections, so check before using one.
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=10,
+        connect_args={
+            "connect_timeout": 10,
+            # Times come back in the connection's time zone. Always use UTC.
+            "options": "-c timezone=utc",
+        },
+    )
 
 SessionLocal = sessionmaker(
     autocommit=False,

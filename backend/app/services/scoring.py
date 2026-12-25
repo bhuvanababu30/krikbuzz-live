@@ -330,6 +330,25 @@ def resolve_cycle(match: Match, cycle: Optional[int]) -> int:
     return cycle
 
 
+def resolve_stored_cycle(
+    db: Session, match: Match, cycle: Optional[int]
+) -> int:
+    """The same, but refuses an old demo game whose balls were cleaned up.
+
+    Showing it as 0/0 would be wrong. See app/services/retention.py.
+    """
+    cycle = resolve_cycle(match, cycle)
+    if not is_stored(db, match, cycle):
+        raise HTTPException(404, "That game is no longer stored")
+    return cycle
+
+
+def is_stored(db: Session, match: Match, cycle: int) -> bool:
+    return cycle == match.cycle or db.query(Ball.id).filter(
+        Ball.match_id == match.id, Ball.cycle == cycle
+    ).first() is not None
+
+
 def summarise_match(db: Session, match: Match, cycle: int) -> dict:
     return describe_match(
         match, cycle, innings_totals(db, match.id, cycle, 1),

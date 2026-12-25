@@ -15,7 +15,7 @@ from app.schemas import (
 from app.auth import get_current_user, get_current_admin
 from app.services.scoring import (
     complete_innings as finish_innings, lock_match, require_manual_control,
-    resolve_cycle, summarise_match
+    resolve_stored_cycle, summarise_match
 )
 
 
@@ -127,7 +127,8 @@ def get_match_summary(
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
 
-    return summarise_match(db, match, resolve_cycle(match, cycle))
+    return summarise_match(
+        db, match, resolve_stored_cycle(db, match, cycle))
 
 
 # UPDATE MATCH (ADMIN ONLY)

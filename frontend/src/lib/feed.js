@@ -70,6 +70,16 @@ export function feedReducer(state, action) {
   }
 }
 
+// Whether balls were lost between the cursor and this ball. Old demo games are
+// deleted whole, so after a long absence the first ball of a newer game may
+// follow a gap. Nothing on the screen is missing then.
+export function skipsBalls(cursor, ball) {
+  if (ball.seq <= cursor.ball + 1) return false
+  const startsNewGame = ball.cycle > cursor.cycle && ball.innings === 1
+    && ball.over_number === 0 && ball.ball_in_over === 1
+  return !startsNewGame
+}
+
 // Wait 1, 2, 4... seconds, and a random part so that after a server restart
 // thousands of fans do not all come back in the same instant.
 export function reconnectDelay(attempt, random = Math.random) {

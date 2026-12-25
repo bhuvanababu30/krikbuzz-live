@@ -1,12 +1,12 @@
 """Configuration, database migrations and the admin script."""
 import os
-import sqlite3
 import subprocess
 import sys
 
 import pytest
 
 from app.config import BACKEND_DIR, PUBLISHED_SECRETS, Settings
+from databases import new_database, open_database
 
 GOOD_SECRET = "s" * 40
 
@@ -21,8 +21,7 @@ def run(*args, **env):
 
 @pytest.fixture
 def new_db(tmp_path):
-    path = tmp_path / "new.db"
-    return path, f"sqlite:///{path.as_posix()}"
+    return new_database(tmp_path)
 
 
 # Configuration
@@ -50,34 +49,34 @@ def test_cors_origins_list():
 # Migrations
 
 def test_old_database_is_upgraded_without_losing_data(new_db):
-    path, url = new_db
+    url = new_db
     assert run("-m", "alembic", "upgrade", "0001",
                DATABASE_URL=url).returncode == 0
-    with sqlite3.connect(path) as db:
+    with open_database(url) as execute:
         # Databases from the older app have no Alembic version table.
-        db.execute("DROP TABLE alembic_version")
-        db.execute("INSERT INTO matches (id, team1, team2) VALUES "
+        execute("DROP TABLE alembic_version")
+        execute("INSERT INTO matches (id, team1, team2) VALUES "
                    "('played', 'A', 'B'), ('empty', 'A', 'B')")
-        db.executemany(
+        execute(
             "INSERT INTO balls (match_id, seq, innings, over_number, "
-            "ball_in_over) VALUES ('played', ?, 1, 0, ?)",
-            [(1, 1), (2, 2), (3, 3)])
-        columns = ", ".join(
-            row[1] for row in db.execute("PRAGMA table_info(balls)"))
-        before = db.execute(f"SELECT {columns} FROM balls").fetchall()
+            "ball_in_over) VALUES ('played', :n, 1, 0, :n)",
+            {"n": 1}, {"n": 2}, {"n": 3})
+        columns = ", ".join(execute("SELECT * FROM balls").keys())
+        before = execute(f"SELECT {columns} FROM balls").fetchall()
 
     result = run("-m", "alembic", "upgrade", "head", DATABASE_URL=url)
     assert result.returncode == 0, result.stderr
 
-    with sqlite3.connect(path) as db:
-        assert db.execute(
+    with open_database(url) as execute:
+        assert execute(
             f"SELECT {columns} FROM balls").fetchall() == before
-        assert dict(db.execute("SELECT id, last_seq FROM matches")) == {
+        assert dict(
+            execute("SELECT id, last_seq FROM matches").all()) == {
             "played": 3, "empty": 0}
 
 
 def test_models_match_migrations(new_db):
-    _, url = new_db
+    url = new_db
     assert run("-m", "alembic", "upgrade", "head",
                DATABASE_URL=url).returncode == 0
     result = run("-m", "alembic", "check", DATABASE_URL=url)
@@ -85,7 +84,7 @@ def test_models_match_migrations(new_db):
 
 
 def test_app_refuses_an_unmigrated_database(new_db):
-    _, url = new_db
+    url = new_db
     result = run("-c", "from app.migrations import require_current_schema as r"
                        "; r()", DATABASE_URL=url)
     assert result.returncode != 0
@@ -95,13 +94,13 @@ def test_app_refuses_an_unmigrated_database(new_db):
 # Admin script
 
 def test_admin_script(new_db):
-    path, url = new_db
+    url = new_db
     run("-m", "alembic", "upgrade", "head", DATABASE_URL=url)
     env = {"DATABASE_URL": url, "ADMIN_EMAIL": "boss@example.com"}
 
     def admin_hash():
-        with sqlite3.connect(path) as db:
-            return db.execute(
+        with open_database(url) as execute:
+            return execute(
                 "SELECT role, hashed_password FROM users").fetchall()
 
     assert run("create_admin.py", **env, ADMIN_PASSWORD="").returncode == 1
@@ -127,14 +126,14 @@ def test_admin_script(new_db):
 # Migration 0003
 
 def test_cycle_migration_keeps_rows_and_can_be_undone(new_db):
-    path, url = new_db
+    url = new_db
 
     def migrate(*args):
         return run("-m", "alembic", *args, DATABASE_URL=url)
 
-    def rows():
+    def rows(execute):
         return {
-            table: db.execute(f"SELECT {columns} FROM {table}").fetchall()
+            table: execute(f"SELECT {columns} FROM {table}").fetchall()
             for table, columns in {
                 "matches": "id, team1, team2, last_seq",
                 "balls": "id, match_id, seq, innings, total_runs",
@@ -144,90 +143,91 @@ def test_cycle_migration_keeps_rows_and_can_be_undone(new_db):
         }
 
     assert migrate("upgrade", "0002").returncode == 0
-    with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO users (id, name, email, hashed_password, role)"
+    with open_database(url) as execute:
+        execute("INSERT INTO users (id, name, email, hashed_password, role)"
                    " VALUES (1, 'U', 'u@example.com', 'x', 'fan')")
-        db.execute("INSERT INTO matches (id, team1, team2, last_seq)"
+        execute("INSERT INTO matches (id, team1, team2, last_seq)"
                    " VALUES ('demo', 'A', 'B', 1)")
-        db.execute("INSERT INTO balls (match_id, seq, innings, over_number,"
+        execute("INSERT INTO balls (match_id, seq, innings, over_number,"
                    " ball_in_over, total_runs) VALUES ('demo', 1, 1, 0, 1, 4)")
-        db.execute("INSERT INTO predictions (match_id, user_id, innings, over,"
-                   " bucket, points, scored) VALUES ('demo',1,1,1,'6-10',10,1)")
-        before = rows()
+        execute("INSERT INTO predictions (match_id, user_id, innings, over,"
+                   " bucket, points, scored) VALUES ('demo',1,1,1,'6-10',10,TRUE)")
+        before = rows(execute)
     assert len(before["predictions"]) == 1
 
     result = migrate("upgrade", "0003")
     assert result.returncode == 0, result.stderr
-    with sqlite3.connect(path) as db:
-        assert rows() == before
-        assert db.execute(
+    with open_database(url) as execute:
+        assert rows(execute) == before
+        assert execute(
             "SELECT overs_limit, cycle FROM matches").fetchall() == [(20, 1)]
         for table in ("balls", "predictions"):
-            assert db.execute(
+            assert execute(
                 f"SELECT cycle FROM {table}").fetchall() == [(1,)]
 
     result = migrate("downgrade", "0002")
     assert result.returncode == 0, result.stderr
-    with sqlite3.connect(path) as db:
-        assert rows() == before
+    with open_database(url) as execute:
+        assert rows(execute) == before
 
     # Once a match has been replayed, undoing it would mix the scores.
     assert migrate("upgrade", "0003").returncode == 0
-    with sqlite3.connect(path) as db:
-        db.execute("UPDATE matches SET cycle = 2")
+    with open_database(url) as execute:
+        execute("UPDATE matches SET cycle = 2")
     assert migrate("downgrade", "0002").returncode != 0
 
 
 # Migration 0006
 
 def test_chat_migration_numbers_old_messages(new_db):
-    path, url = new_db
+    url = new_db
 
     def migrate(*args):
         return run("-m", "alembic", *args, DATABASE_URL=url)
 
     assert migrate("upgrade", "0005").returncode == 0
-    with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO users (id, name, email, hashed_password, role)"
+    with open_database(url) as execute:
+        execute("INSERT INTO users (id, name, email, hashed_password, role)"
                    " VALUES (1, 'U', 'u@example.com', 'x', 'fan')")
-        db.execute("INSERT INTO matches (id, team1, team2) VALUES "
+        execute("INSERT INTO matches (id, team1, team2) VALUES "
                    "('a', 'A', 'B'), ('b', 'A', 'B')")
-        db.executemany(
+        execute(
             "INSERT INTO chat_messages (match_id, user_id, text)"
-            " VALUES (?, 1, ?)", [("a", "1"), ("b", "2"), ("a", "3")])
+            " VALUES (:match, 1, :text)", {"match": "a", "text": "1"},
+            {"match": "b", "text": "2"}, {"match": "a", "text": "3"})
 
     result = migrate("upgrade", "head")
     assert result.returncode == 0, result.stderr
-    with sqlite3.connect(path) as db:
-        assert db.execute(
+    with open_database(url) as execute:
+        assert execute(
             "SELECT match_id, seq, text FROM chat_messages ORDER BY id"
         ).fetchall() == [("a", 1, "1"), ("b", 1, "2"), ("a", 2, "3")]
-        assert dict(db.execute("SELECT match_id, last_seq FROM chat_counters")
-                    ) == {"a": 2, "b": 1}
+        assert dict(execute(
+            "SELECT match_id, last_seq FROM chat_counters").all()) == {"a": 2, "b": 1}
 
 
 # Migration 0007
 
 def test_commentary_migration_keeps_rows_and_can_be_undone(new_db):
-    path, url = new_db
+    url = new_db
 
     def migrate(*args):
         result = run("-m", "alembic", *args, DATABASE_URL=url)
         assert result.returncode == 0, result.stderr
 
     def rows(columns="id, match_id, seq, commentary"):
-        with sqlite3.connect(path) as db:
-            return db.execute(
+        with open_database(url) as execute:
+            return execute(
                 f"SELECT {columns} FROM balls ORDER BY id").fetchall()
 
     migrate("upgrade", "0006")
-    with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO matches (id, team1, team2, last_seq) "
+    with open_database(url) as execute:
+        execute("INSERT INTO matches (id, team1, team2, last_seq) "
                    "VALUES ('a', 'A', 'B', 2)")
-        db.executemany(
+        execute(
             "INSERT INTO balls (match_id, seq, innings, over_number, "
-            "ball_in_over, commentary) VALUES ('a', ?, 1, 0, ?, ?)",
-            [(1, 1, "Mine"), (2, 2, None)])
+            "ball_in_over, commentary) VALUES ('a', :n, 1, 0, :n, :text)",
+            {"n": 1, "text": "Mine"}, {"n": 2, "text": None})
     before = rows()
 
     migrate("upgrade", "head")

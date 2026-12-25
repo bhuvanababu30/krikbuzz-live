@@ -42,8 +42,11 @@ class Browser:
                    "the browser", 40)
         port, path = file.read_text().split("\n")[:2]
         httpx.get(f"http://127.0.0.1:{port}/json/version").raise_for_status()
+        # Messages are only read while a command waits for its reply, so during a
+        # long pause a keep-alive reply would go unseen and end the connection.
         self.ws = connect(
-            f"ws://127.0.0.1:{port}{path}", max_size=None, legacy=True)
+            f"ws://127.0.0.1:{port}{path}", max_size=None, legacy=True,
+            ping_interval=None)
         self.sent, self.pages = 0, {}
 
     def send(self, method, session=None, **params):
