@@ -1,0 +1,100 @@
+from sqlalchemy import (
+    Column, Integer, String, Boolean, DateTime,
+    ForeignKey, UniqueConstraint, Text
+)
+from datetime import datetime, timezone
+
+from app.database import Base
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False)
+    email = Column(String(255), unique=True, index=True, nullable=False)
+    hashed_password = Column(String(255), nullable=False)
+    role = Column(String(20), default="fan", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+
+class Match(Base):
+    __tablename__ = "matches"
+
+    id = Column(String(50), primary_key=True)
+    team1 = Column(String(100), nullable=False)
+    team2 = Column(String(100), nullable=False)
+    status = Column(String(30), default="live")
+    current_innings = Column(Integer, default=1)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+
+class Ball(Base):
+    __tablename__ = "balls"
+
+    id = Column(Integer, primary_key=True, index=True)
+    match_id = Column(String(50), ForeignKey("matches.id"), nullable=False)
+    seq = Column(Integer, nullable=False)
+
+    innings = Column(Integer, nullable=False)
+    over_number = Column(Integer, nullable=False)
+    ball_in_over = Column(Integer, nullable=False)
+
+    batter = Column(String(100))
+    bowler = Column(String(100))
+
+    runs_batter = Column(Integer, default=0)
+    extras = Column(Integer, default=0)
+    extra_type = Column(String(20), nullable=True)
+
+    total_runs = Column(Integer, default=0)
+
+    is_legal = Column(Boolean, default=True)
+    is_wicket = Column(Boolean, default=False)
+    dismissal = Column(String(100))
+
+    commentary = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "seq", name="unique_match_sequence"),
+    )
+
+
+class Prediction(Base):
+    __tablename__ = "predictions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    match_id = Column(String(50), ForeignKey("matches.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    innings = Column(Integer, nullable=False)
+    over = Column(Integer, nullable=False)
+    bucket = Column(String(10), nullable=False)
+
+    points = Column(Integer, default=0)
+    scored = Column(Boolean, default=False)
+
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "match_id", "user_id", "innings", "over",
+            name="unique_user_prediction_per_over"
+        ),
+    )
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    match_id = Column(String(50), ForeignKey("matches.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+
+    text = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
