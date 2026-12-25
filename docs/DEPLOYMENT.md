@@ -28,9 +28,10 @@ use up a small monthly transfer limit within days.
 ## Before you start
 
 - The code must be on GitHub, because Render builds from there.
-- Choose a **new admin password**, at least 12 characters and used nowhere
-  else. An old one is visible in this repository's history and must never be
-  used again. An email that is not in the history is better too.
+- Choose a **new admin email and password**. The password needs at least 12
+  characters and must be used nowhere else. The first public version of this
+  project contained an admin email and password. They have been removed from
+  its history, but somebody may have copied them, so never use either again.
 - Have an Anthropic API key ready if you want real AI. Set a spending limit on
   it. While someone is watching, the demo makes about 1,800 commentary
   requests an hour.
