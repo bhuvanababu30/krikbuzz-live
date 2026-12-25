@@ -144,6 +144,43 @@ class MatchSummaryResponse(BaseModel):
     result: Optional[str]
 
 
+# PREDICTION SCHEMAS
+
+class PredictionCreate(BaseModel):
+    innings: int = Field(ge=1, le=2)
+    over: int = Field(ge=1)  # the first over is 1
+    bucket: Literal["0-5", "6-10", "11+"]
+
+
+class PredictionResponse(BaseModel):
+    id: int
+    match_id: str
+    cycle: int
+    innings: int
+    over: int
+    bucket: str
+    points: int
+    scored: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LeaderboardEntry(BaseModel):
+    rank: int
+    user_id: int
+    name: str
+    points: int
+    predictions: int
+    scored: int
+    exact: int
+
+
+class LeaderboardResponse(BaseModel):
+    match_id: str
+    cycle: int
+    leaderboard: list[LeaderboardEntry]
+
+
 # LINE-UP AND SIMULATION SCHEMAS
 
 class Player(BaseModel):

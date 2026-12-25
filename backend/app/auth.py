@@ -113,3 +113,16 @@ def get_current_admin(
         )
 
     return current_user
+
+
+# GET CURRENT FAN (ADMINS CONTROL THE SCORE, SO THEY CANNOT COMPETE)
+def get_current_fan(
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.role != "fan":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only fans can do this"
+        )
+
+    return current_user

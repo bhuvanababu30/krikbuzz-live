@@ -10,11 +10,12 @@ from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Ball, Match, MatchPlayer, Simulation
+from app.models import Ball, Match, MatchPlayer, Prediction, Simulation
 from app.schemas import BallCreate
 from app.services.match_rules import (
     InningsTotals, chase_target, innings_end_reason, match_result
 )
+from app.services.prediction_rules import BUCKETS, points_for
 from app.services.player_rules import (
     RuleError, check_free_hit, check_players, is_free_hit, read_innings
 )
@@ -191,10 +192,43 @@ def add_ball(db: Session, match: Match, data: BallCreate) -> Ball:
         wickets=before.wickets + int(data.is_wicket),
         legal_balls=before.legal_balls + int(is_legal),
     )
-    if innings_end_reason(after, match.overs_limit, target):
+    innings_over = innings_end_reason(after, match.overs_limit, target)
+
+    # An over also finishes when its innings does, even after a few balls.
+    if innings_over or (is_legal and after.legal_balls % 6 == 0):
+        _score_predictions(db, ball, total_runs + sum(
+            earlier.total_runs for earlier in history
+            if earlier.over_number == ball.over_number
+        ))
+
+    if innings_over:
         _finish_innings(match)
 
     return ball
+
+
+def _score_predictions(db: Session, last_ball: Ball, runs: int) -> None:
+    """Award points for the over that this ball finished."""
+    db.execute(
+        update(Prediction)
+        .where(
+            Prediction.match_id == last_ball.match_id,
+            Prediction.cycle == last_ball.cycle,
+            Prediction.innings == last_ball.innings,
+            # Predictions count overs from 1, and balls from 0.
+            Prediction.over == last_ball.over_number + 1,
+            Prediction.scored.is_(False)
+        )
+        .values(
+            scored=True,
+            points=case(
+                {bucket: points_for(bucket, runs) for bucket in BUCKETS},
+                value=Prediction.bucket,
+                else_=0
+            )
+        )
+        .execution_options(synchronize_session=False)
+    )
 
 
 def _finish_innings(match: Match) -> None:

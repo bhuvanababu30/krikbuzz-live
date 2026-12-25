@@ -108,6 +108,9 @@ class Prediction(Base):
             "match_id", "user_id", "cycle", "innings", "over",
             name="unique_user_prediction_per_over"
         ),
+        Index(
+            "ix_predictions_over", "match_id", "cycle", "innings", "over"
+        ),
     )
 
 

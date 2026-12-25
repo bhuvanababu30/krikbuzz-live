@@ -9,6 +9,7 @@ from app.migrations import require_current_schema
 from app.routes.auth_routes import router as auth_router
 from app.routes.match_route import router as match_router
 from app.routes.ball_route import router as ball_router
+from app.routes.prediction_route import router as prediction_router
 from app.routes.simulation_route import router as simulation_router
 from app.simulator import simulator
 from app.websocket_manager import hub
@@ -44,6 +45,7 @@ app.include_router(auth_router)
 app.include_router(match_router)
 app.include_router(ball_router)
 app.include_router(simulation_router)
+app.include_router(prediction_router)
 
 
 # Anyone may watch. Nothing a client sends here is acted on.
