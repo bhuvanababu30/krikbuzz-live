@@ -176,3 +176,31 @@ def test_cycle_migration_keeps_rows_and_can_be_undone(new_db):
     with sqlite3.connect(path) as db:
         db.execute("UPDATE matches SET cycle = 2")
     assert migrate("downgrade", "0002").returncode != 0
+
+
+# Migration 0006
+
+def test_chat_migration_numbers_old_messages(new_db):
+    path, url = new_db
+
+    def migrate(*args):
+        return run("-m", "alembic", *args, DATABASE_URL=url)
+
+    assert migrate("upgrade", "0005").returncode == 0
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO users (id, name, email, hashed_password, role)"
+                   " VALUES (1, 'U', 'u@example.com', 'x', 'fan')")
+        db.execute("INSERT INTO matches (id, team1, team2) VALUES "
+                   "('a', 'A', 'B'), ('b', 'A', 'B')")
+        db.executemany(
+            "INSERT INTO chat_messages (match_id, user_id, text)"
+            " VALUES (?, 1, ?)", [("a", "1"), ("b", "2"), ("a", "3")])
+
+    result = migrate("upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT match_id, seq, text FROM chat_messages ORDER BY id"
+        ).fetchall() == [("a", 1, "1"), ("b", 1, "2"), ("a", 2, "3")]
+        assert dict(db.execute("SELECT match_id, last_seq FROM chat_counters")
+                    ) == {"a": 2, "b": 1}

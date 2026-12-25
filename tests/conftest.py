@@ -14,6 +14,8 @@ TEST_DB = TEST_DIR / "krikbuzz.db"
 
 # These must be set before anything from `app` is imported.
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
+# Never call the real AI service, even if backend/.env has a key.
+os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["SIMULATOR_ENABLED"] = "false"
 os.environ["JWT_SECRET_KEY"] = uuid.uuid4().hex + uuid.uuid4().hex
 
@@ -22,6 +24,7 @@ from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.config import BACKEND_DIR  # noqa: E402
+from app.auth import create_access_token  # noqa: E402
 from app.database import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
@@ -61,6 +64,22 @@ def admin(client):
         db.get(User, user_id).role = "admin"
         db.commit()
     return headers
+
+
+@pytest.fixture
+def make_fans():
+    """Create fans directly, because hashing many passwords is slow."""
+    def make(*names):
+        with SessionLocal() as db:
+            users = [User(name=name, email=f"{uuid.uuid4().hex}@example.com",
+                          hashed_password="unused") for name in names]
+            db.add_all(users)
+            db.commit()
+            return [
+                {"Authorization": f"Bearer {create_access_token(user.id)}"}
+                for user in users
+            ]
+    return make
 
 
 class MatchHelper:

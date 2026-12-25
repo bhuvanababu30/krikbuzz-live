@@ -9,8 +9,10 @@ from app.migrations import require_current_schema
 from app.routes.auth_routes import router as auth_router
 from app.routes.match_route import router as match_router
 from app.routes.ball_route import router as ball_router
+from app.routes.chat_route import router as chat_router
 from app.routes.prediction_route import router as prediction_router
 from app.routes.simulation_route import router as simulation_router
+from app.services.moderation import moderator
 from app.simulator import simulator
 from app.websocket_manager import hub
 
@@ -19,10 +21,12 @@ from app.websocket_manager import hub
 async def lifespan(_app: FastAPI):
     # Alembic owns the tables, so stop early if a migration is missing.
     require_current_schema()
+    moderator.start()
     if settings.simulator_enabled:
         simulator.start()
     yield
     await simulator.stop()
+    await moderator.stop()
 
 
 app = FastAPI(
@@ -46,6 +50,7 @@ app.include_router(match_router)
 app.include_router(ball_router)
 app.include_router(simulation_router)
 app.include_router(prediction_router)
+app.include_router(chat_router)
 
 
 # Anyone may watch. Nothing a client sends here is acted on.

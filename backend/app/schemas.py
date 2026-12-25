@@ -1,8 +1,10 @@
 import re
+import unicodedata
+from datetime import datetime, timezone
 from typing import Annotated, Literal, Optional
 
 from pydantic import (
-    BaseModel, BeforeValidator, ConfigDict, Field, field_validator,
+    AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator,
     model_validator
 )
 
@@ -179,6 +181,44 @@ class LeaderboardResponse(BaseModel):
     match_id: str
     cycle: int
     leaderboard: list[LeaderboardEntry]
+
+
+# CHAT SCHEMAS
+
+def _as_utc(value: datetime) -> datetime:
+    # SQLite does not store the time zone.
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+class ChatCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    text: str = Field(min_length=1, max_length=500)
+
+    @field_validator("text")
+    @classmethod
+    def check_text(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("The message contains an invalid character")
+        if all(
+            unicodedata.category(char) in ("Cf", "Cc", "Zs", "Zl", "Zp")
+            for char in value
+        ):
+            raise ValueError("The message is empty")
+        return value
+
+
+class ChatResponse(BaseModel):
+    chat_seq: int
+    match_id: str
+    user_id: int
+    user_name: str
+    text: str
+    created_at: Annotated[datetime, AfterValidator(_as_utc)]
+
+
+class ChatHistory(BaseModel):
+    messages: list[ChatResponse]
 
 
 # LINE-UP AND SIMULATION SCHEMAS

@@ -33,7 +33,8 @@ class Fan:
                 except asyncio.TimeoutError:
                     return
                 now = time.time()
-                assert message["type"] == "ball"
+                if message["type"] != "ball":
+                    continue  # chat shares this connection
                 self.seqs.append(message["seq"])
                 created = datetime.fromisoformat(
                     message["created_at"]).timestamp()
@@ -57,7 +58,11 @@ class Fan:
 async def main(options):
     # Find the newest ball, so everyone starts from the same place.
     async with connect(f"{options.url}/ws?matchId=demo") as ws:
-        since = json.loads(await asyncio.wait_for(ws.recv(), 15))["seq"]
+        while (first := json.loads(
+            await asyncio.wait_for(ws.recv(), 15)
+        ))["type"] != "ball":
+            pass
+        since = first["seq"]
 
     fans = [Fan(n, n < options.reconnecting) for n in range(options.clients)]
     await asyncio.gather(

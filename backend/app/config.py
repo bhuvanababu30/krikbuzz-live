@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     demo_interval_seconds: float = Field(default=2.0, ge=0.2, le=3)
     demo_overs: int = Field(default=20, ge=1, le=50)
 
+    # Optional. Without a key, chat uses only the built-in word filter.
+    anthropic_api_key: Optional[SecretStr] = None
+    ai_moderation_model: str = "claude-haiku-5-5"
+    ai_moderation_timeout_seconds: float = Field(default=4.0, gt=0, le=15)
+
     # Only used by create_admin.py.
     admin_email: Optional[str] = None
     admin_password: Optional[SecretStr] = None
@@ -48,6 +53,13 @@ class Settings(BaseSettings):
         if len(secret) < 32:
             raise ValueError("must be at least 32 characters")
         return value
+
+    @property
+    def ai_api_key(self) -> Optional[str]:
+        """The key, or None if it is missing or left blank."""
+        if self.anthropic_api_key is None:
+            return None
+        return self.anthropic_api_key.get_secret_value().strip() or None
 
     @property
     def cors_origin_list(self) -> list[str]:

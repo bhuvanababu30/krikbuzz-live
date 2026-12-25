@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import (
-    Ball, ChatMessage, Match, MatchPlayer, Prediction, Simulation, User
+    Ball, ChatCounter, ChatMessage, Match, MatchPlayer, Prediction, Simulation, User
 )
 from app.schemas import (
     MatchCreate, MatchUpdate, MatchResponse, MatchSummaryResponse
@@ -217,7 +217,7 @@ def delete_match(
 
     for query in history:
         query.delete(synchronize_session=False)
-    for model in (MatchPlayer, Simulation):
+    for model in (MatchPlayer, Simulation, ChatCounter):
         db.query(model).filter(model.match_id == match_id).delete(
             synchronize_session=False
         )

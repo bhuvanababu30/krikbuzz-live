@@ -121,8 +121,36 @@ class ChatMessage(Base):
     match_id = Column(String(50), ForeignKey("matches.id"), nullable=False)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
 
+    # Counts up from 1 within each match.
+    seq = Column(Integer, nullable=False)
+
     text = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "seq", name="unique_chat_sequence"),
+    )
+
+
+class ChatCounter(Base):
+    """The newest chat number of each match that has any chat."""
+    __tablename__ = "chat_counters"
+
+    match_id = Column(
+        String(50), ForeignKey("matches.id"), primary_key=True
+    )
+    last_seq = Column(Integer, nullable=False)
+
+
+class ChatAttempt(Base):
+    """When a fan recently tried to post. The text is never kept here."""
+    __tablename__ = "chat_attempts"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id"), nullable=False, index=True
+    )
+    at_ms = Column(BigInteger, nullable=False)
 
 
 class MatchPlayer(Base):
