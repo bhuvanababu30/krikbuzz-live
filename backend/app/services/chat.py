@@ -17,7 +17,11 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def use_rate_limit(match_id: str, user_id: int) -> None:
+def use_rate_limit(
+    match_id: str, user_id: int, kind=ChatAttempt,
+    limit: int = MAX_MESSAGES, window_ms: int = WINDOW_MS,
+    refusal: str = "You can send 5 messages every 10 seconds"
+) -> None:
     """Count one attempt to post, or refuse it with HTTP 429.
 
     Attempts are counted per fan across all matches, in the database, so
@@ -34,18 +38,18 @@ def use_rate_limit(match_id: str, user_id: int) -> None:
             raise HTTPException(404, "Match not found")
 
         now = now_ms()
-        attempts = db.query(ChatAttempt).filter(ChatAttempt.user_id == user_id)
-        attempts.filter(ChatAttempt.at_ms <= now - WINDOW_MS).delete(
+        attempts = db.query(kind).filter(kind.user_id == user_id)
+        attempts.filter(kind.at_ms <= now - window_ms).delete(
             synchronize_session=False)
 
-        recent = [row.at_ms for row in attempts.order_by(ChatAttempt.at_ms)]
-        if len(recent) >= MAX_MESSAGES:
-            wait_ms = recent[-MAX_MESSAGES] + WINDOW_MS - now
+        recent = [row.at_ms for row in attempts.order_by(kind.at_ms)]
+        if len(recent) >= limit:
+            wait_ms = recent[-limit] + window_ms - now
             raise HTTPException(
-                429, "You can send 5 messages every 10 seconds",
+                429, refusal,
                 headers={"Retry-After": str(max(-(-wait_ms // 1000), 1))})
 
-        db.add(ChatAttempt(user_id=user_id, at_ms=now))
+        db.add(kind(user_id=user_id, at_ms=now))
         db.commit()
 
 

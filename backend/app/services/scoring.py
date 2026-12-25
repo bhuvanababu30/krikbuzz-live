@@ -3,6 +3,7 @@
 Everything that changes a match starts with `lock_match`, so changes to the
 same match happen one at a time, even when several arrive together.
 """
+import time
 from typing import Optional
 
 from fastapi import HTTPException
@@ -10,8 +11,12 @@ from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Ball, Match, MatchPlayer, Prediction, Simulation
+from app.models import (
+    Ball, CommentaryJob, Match, MatchPlayer, Prediction, Simulation
+)
 from app.schemas import BallCreate
+from app.services.ai import ai
+from app.services.commentary import basic_line
 from app.services.match_rules import (
     InningsTotals, chase_target, innings_end_reason, match_result
 )
@@ -182,9 +187,18 @@ def add_ball(db: Session, match: Match, data: BallCreate) -> Ball:
         dismissal=data.dismissal,
         dismissed_player=data.dismissed_player,
         free_hit=free_hit,
-        commentary=data.commentary
+        commentary=data.commentary or None,
+        commentary_source="scorer"
     )
     db.add(ball)
+    if not ball.commentary:
+        ball.commentary, ball.commentary_source = basic_line(ball), "basic"
+        if ai.configured:
+            # Only a note for later. The AI is asked by app/commentator.py.
+            db.flush()
+            db.add(CommentaryJob(
+                ball_id=ball.id, match_id=match_id,
+                created_ms=int(time.time() * 1000)))
 
     after = InningsTotals(
         deliveries=before.deliveries + 1,
@@ -317,9 +331,14 @@ def resolve_cycle(match: Match, cycle: Optional[int]) -> int:
 
 
 def summarise_match(db: Session, match: Match, cycle: int) -> dict:
-    first = innings_totals(db, match.id, cycle, 1)
-    second = innings_totals(db, match.id, cycle, 2)
+    return describe_match(
+        match, cycle, innings_totals(db, match.id, cycle, 1),
+        innings_totals(db, match.id, cycle, 2))
 
+
+def describe_match(
+    match: Match, cycle: int, first: InningsTotals, second: InningsTotals
+) -> dict:
     # Every cycle before the current one has finished.
     is_current = cycle == match.cycle
     status = match.status if is_current else "completed"

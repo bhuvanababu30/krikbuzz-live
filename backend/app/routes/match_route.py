@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import (
-    Ball, ChatCounter, ChatMessage, Match, MatchPlayer, Prediction, Simulation, User
+    Ball, ChatCounter, ChatMessage, CommentaryJob, Match, MatchPlayer,
+    Prediction, Simulation, User
 )
 from app.schemas import (
     MatchCreate, MatchUpdate, MatchResponse, MatchSummaryResponse
@@ -215,6 +216,10 @@ def delete_match(
             )
         )
 
+    # Jobs refer to balls, so they go first.
+    db.query(CommentaryJob).filter(
+        CommentaryJob.match_id == match_id
+    ).delete(synchronize_session=False)
     for query in history:
         query.delete(synchronize_session=False)
     for model in (MatchPlayer, Simulation, ChatCounter):

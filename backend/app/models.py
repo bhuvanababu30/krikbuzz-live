@@ -41,6 +41,11 @@ class Match(Base):
     # Sequence number of the newest ball. See app/services/scoring.py.
     last_seq = Column(Integer, default=0, server_default="0", nullable=False)
 
+    # Counts the AI lines of this match, in the order they were saved.
+    last_commentary_seq = Column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+
     created_at = Column(DateTime(timezone=True), default=utc_now)
 
 
@@ -78,12 +83,34 @@ class Ball(Base):
     )
 
     commentary = Column(Text, nullable=True)
+    # scorer, basic or ai. Empty for balls saved before this was recorded.
+    commentary_source = Column(String(10))
+    commentary_seq = Column(Integer)  # set for AI lines only
     created_at = Column(DateTime(timezone=True), default=utc_now)
 
     __table_args__ = (
         UniqueConstraint("match_id", "seq", name="unique_match_sequence"),
         Index("ix_balls_match_cycle_innings", "match_id", "cycle", "innings"),
+        Index(
+            "ix_balls_commentary_seq", "match_id", "commentary_seq",
+            unique=True
+        ),
     )
+
+
+class CommentaryJob(Base):
+    """A ball waiting for an AI line. See app/commentator.py."""
+    __tablename__ = "commentary_jobs"
+
+    # One job per ball, so a ball cannot be queued twice.
+    ball_id = Column(
+        Integer, ForeignKey("balls.id"), primary_key=True,
+        autoincrement=False
+    )
+    match_id = Column(String(50), ForeignKey("matches.id"), nullable=False)
+    created_ms = Column(BigInteger, nullable=False)
+    claimed_until_ms = Column(BigInteger, default=0, nullable=False)
+    claim = Column(String(40))
 
 
 class Prediction(Base):
@@ -145,6 +172,17 @@ class ChatCounter(Base):
 class ChatAttempt(Base):
     """When a fan recently tried to post. The text is never kept here."""
     __tablename__ = "chat_attempts"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id"), nullable=False, index=True
+    )
+    at_ms = Column(BigInteger, nullable=False)
+
+
+class QuestionAttempt(Base):
+    """When a user recently asked a question. The text is never kept."""
+    __tablename__ = "question_attempts"
 
     id = Column(Integer, primary_key=True)
     user_id = Column(

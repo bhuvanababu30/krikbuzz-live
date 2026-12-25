@@ -23,11 +23,14 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from ai_mock import mock_client  # noqa: E402
+from app import commentator as commentator_module  # noqa: E402
 from app.config import BACKEND_DIR  # noqa: E402
 from app.auth import create_access_token  # noqa: E402
 from app.database import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
+from app.services.ai import ai  # noqa: E402
 
 assert Path(engine.url.database).resolve() == TEST_DB.resolve(), (
     "Refusing to run: the tests are not using the temporary database"
@@ -80,6 +83,23 @@ def make_fans():
                 for user in users
             ]
     return make
+
+
+@pytest.fixture
+def ai_on(client, monkeypatch):
+    """Turn on AI commentary and answers. `reply` stands in for Claude."""
+    monkeypatch.setattr(commentator_module, "CHECK_SECONDS", 0.02)
+
+    def use(reply):
+        requests = []
+        monkeypatch.setattr(ai, "_client", mock_client(reply, requests))
+        monkeypatch.setattr(ai, "_failures", 0)
+        monkeypatch.setattr(ai, "_paused_until", 0.0)
+        client.portal.call(commentator_module.commentator.start)
+        return requests
+
+    yield use
+    client.portal.call(commentator_module.commentator.stop)
 
 
 class MatchHelper:

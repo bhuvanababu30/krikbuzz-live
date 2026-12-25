@@ -2,7 +2,9 @@
 from pathlib import Path
 from typing import Optional
 
-from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic import (
+    AliasChoices, Field, SecretStr, ValidationError, field_validator
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -35,10 +37,19 @@ class Settings(BaseSettings):
     demo_interval_seconds: float = Field(default=2.0, ge=0.2, le=3)
     demo_overs: int = Field(default=20, ge=1, le=50)
 
-    # Optional. Without a key, chat uses only the built-in word filter.
+    # Optional. Without a key, chat uses only the built-in word filter, and
+    # commentary and answers are the built-in ones.
     anthropic_api_key: Optional[SecretStr] = None
-    ai_moderation_model: str = "claude-haiku-5-5"
+    # One model for everything. AI_MODERATION_MODEL is its earlier name.
+    ai_model: str = Field(
+        default="claude-haiku-5-5",
+        validation_alias=AliasChoices("AI_MODEL", "AI_MODERATION_MODEL"))
     ai_moderation_timeout_seconds: float = Field(default=4.0, gt=0, le=15)
+    ai_commentary_timeout_seconds: float = Field(default=8.0, gt=0, le=30)
+    ai_ask_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    # The demo never stops, so by default the AI only comments on it while
+    # somebody is watching.
+    ai_commentary_unwatched_demo: bool = False
 
     # Only used by create_admin.py.
     admin_email: Optional[str] = None
@@ -53,6 +64,10 @@ class Settings(BaseSettings):
         if len(secret) < 32:
             raise ValueError("must be at least 32 characters")
         return value
+
+    @property
+    def ai_moderation_model(self) -> str:
+        return self.ai_model
 
     @property
     def ai_api_key(self) -> Optional[str]:

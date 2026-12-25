@@ -221,6 +221,27 @@ class ChatHistory(BaseModel):
     messages: list[ChatResponse]
 
 
+# ASK THE MATCH SCHEMAS
+
+class AskRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    question: str = Field(min_length=3, max_length=300)
+    # Leave out for the current cycle, or name one in the question.
+    cycle: Optional[int] = Field(default=None, ge=1)
+
+    @field_validator("question")
+    @classmethod
+    def check_question(cls, value: str) -> str:
+        if not any(char.isalnum() for char in value):
+            raise ValueError("Ask a question in words")
+        return value
+
+
+class AskResponse(BaseModel):
+    answer: str
+
+
 # LINE-UP AND SIMULATION SCHEMAS
 
 class Player(BaseModel):
@@ -392,6 +413,8 @@ class BallResponse(BaseModel):
     dismissed_player: Optional[str]
     free_hit: bool
     commentary: Optional[str]
+    # scorer, basic or ai
+    commentary_source: Optional[str]
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -471,3 +494,4 @@ class CommentaryResponse(BaseModel):
 
     event: str
     commentary: str
+    commentary_source: str

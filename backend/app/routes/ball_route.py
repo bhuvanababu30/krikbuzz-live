@@ -16,6 +16,8 @@ from app.schemas import (
     CommentaryResponse
 )
 from app.auth import get_current_user, get_current_admin
+from app.services.commentary import basic_line
+from app.services.scorecard import CREDITED_DISMISSALS, dismissal_kind
 from app.services.scoring import record_ball, resolve_cycle
 from app.websocket_manager import hub
 
@@ -69,6 +71,7 @@ def get_match_balls(
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
 
+    hub.mark_viewed(match_id)
     query = db.query(Ball).filter(
         Ball.match_id == match_id,
         Ball.seq > since
@@ -334,22 +337,10 @@ def get_bowling_stats(
         for ball in balls
     )
 
-    # Only these dismissals are credited to the bowler.
-    credited_dismissals = {
-        "bowled",
-        "caught",
-        "caught and bowled",
-        "caught_and_bowled",
-        "lbw",
-        "stumped",
-        "hit wicket",
-        "hit_wicket"
-    }
-
     wickets = sum(
         1 for ball in balls
         if ball.is_wicket
-        and (ball.dismissal or "").lower() in credited_dismissals
+        and dismissal_kind(ball) in CREDITED_DISMISSALS
     )
 
     wides = sum(
@@ -411,6 +402,7 @@ def get_match_commentary(
             detail="Invalid innings"
         )
 
+    hub.mark_viewed(match_id)
     cycle = resolve_cycle(match, cycle)
 
     balls = (
@@ -450,38 +442,6 @@ def get_match_commentary(
         else:
             event = f"{ball.total_runs} RUN(S)"
 
-        # Use admin commentary when available.
-        # Otherwise, generate basic commentary.
-        if ball.commentary:
-            description = ball.commentary
-
-        elif ball.is_wicket:
-            description = (
-                f"{ball.dismissed_player or ball.batter} is out. "
-                f"Dismissal: {ball.dismissal}."
-            )
-
-        elif ball.extra_type == "wide":
-            description = "Wide ball. Extra run awarded."
-
-        elif ball.extra_type == "no_ball":
-            description = "No-ball. Penalty run awarded."
-
-        elif ball.runs_batter == 4:
-            description = f"{ball.batter} hits a boundary."
-
-        elif ball.runs_batter == 6:
-            description = f"{ball.batter} hits a six."
-
-        elif ball.total_runs == 0:
-            description = "Dot ball. No runs scored."
-
-        else:
-            description = (
-                f"{ball.batter} scores "
-                f"{ball.total_runs} run(s)."
-            )
-
         commentary_list.append({
             "match_id": ball.match_id,
             "innings": ball.innings,
@@ -492,7 +452,8 @@ def get_match_commentary(
             "runs": ball.runs_batter,
             "total_runs": ball.total_runs,
             "event": event,
-            "commentary": description
+            "commentary": ball.commentary or basic_line(ball),
+            "commentary_source": ball.commentary_source or "basic"
         })
 
     return commentary_list

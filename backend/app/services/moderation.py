@@ -12,9 +12,10 @@ import time
 from typing import Literal, Optional
 
 import anthropic
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from app.config import settings
+from app.services.ai import AIUnavailable, ai_errors, new_client
 from app.services.word_filter import is_abusive
 
 logger = logging.getLogger(__name__)
@@ -55,10 +56,6 @@ class Verdict(BaseModel):
     ]
 
 
-class AIUnavailable(Exception):
-    """Claude gave no usable answer. The message says why."""
-
-
 class Moderator:
     def __init__(self, client: Optional[anthropic.AsyncAnthropic] = None):
         self._client = client
@@ -71,12 +68,7 @@ class Moderator:
                 "AI chat moderation is off because ANTHROPIC_API_KEY is not "
                 "set. The built-in word filter is in use.")
             return
-        self._client = anthropic.AsyncAnthropic(
-            api_key=settings.ai_api_key,
-            timeout=settings.ai_moderation_timeout_seconds,
-            # A person is waiting, so fall back instead of trying again.
-            max_retries=0,
-        )
+        self._client = new_client(settings.ai_moderation_timeout_seconds)
 
     async def stop(self) -> None:
         if self._client is not None:
@@ -119,7 +111,7 @@ class Moderator:
                 PAUSE_SECONDS, self._failures)
 
     async def _ask(self, text: str) -> Verdict:
-        try:
+        with ai_errors():
             response = await self._client.messages.parse(
                 model=settings.ai_moderation_model,
                 # Room for a little thinking as well as the short answer.
@@ -133,18 +125,6 @@ class Moderator:
                 }],
                 output_format=Verdict,
             )
-        except anthropic.AuthenticationError:
-            raise AIUnavailable("the API key was rejected")
-        except anthropic.RateLimitError:
-            raise AIUnavailable("rate limited by the AI service")
-        except anthropic.APIStatusError as error:
-            raise AIUnavailable(f"HTTP {error.status_code}")
-        except anthropic.APITimeoutError:
-            raise AIUnavailable("timed out")
-        except anthropic.APIConnectionError:
-            raise AIUnavailable("could not connect")
-        except (ValidationError, ValueError):
-            raise AIUnavailable("the answer could not be read")
 
         if response.stop_reason != "end_turn" or not response.parsed_output:
             raise AIUnavailable(f"no answer: {response.stop_reason}")

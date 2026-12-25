@@ -204,3 +204,35 @@ def test_chat_migration_numbers_old_messages(new_db):
         ).fetchall() == [("a", 1, "1"), ("b", 1, "2"), ("a", 2, "3")]
         assert dict(db.execute("SELECT match_id, last_seq FROM chat_counters")
                     ) == {"a": 2, "b": 1}
+
+
+# Migration 0007
+
+def test_commentary_migration_keeps_rows_and_can_be_undone(new_db):
+    path, url = new_db
+
+    def migrate(*args):
+        result = run("-m", "alembic", *args, DATABASE_URL=url)
+        assert result.returncode == 0, result.stderr
+
+    def rows(columns="id, match_id, seq, commentary"):
+        with sqlite3.connect(path) as db:
+            return db.execute(
+                f"SELECT {columns} FROM balls ORDER BY id").fetchall()
+
+    migrate("upgrade", "0006")
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO matches (id, team1, team2, last_seq) "
+                   "VALUES ('a', 'A', 'B', 2)")
+        db.executemany(
+            "INSERT INTO balls (match_id, seq, innings, over_number, "
+            "ball_in_over, commentary) VALUES ('a', ?, 1, 0, ?, ?)",
+            [(1, 1, "Mine"), (2, 2, None)])
+    before = rows()
+
+    migrate("upgrade", "head")
+    assert rows() == before
+    assert rows("commentary_source, commentary_seq") == [
+        ("scorer", None), (None, None)]
+    migrate("downgrade", "0006")
+    assert rows() == before
