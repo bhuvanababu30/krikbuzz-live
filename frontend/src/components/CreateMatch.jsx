@@ -19,7 +19,8 @@ export default function CreateMatch({ onCreated }) {
       const { data } = await api.post('/matches', {
         ...form, overs_limit: Number(form.overs_limit),
       })
-      setMessage({ success: `${data.team1} v ${data.team2} is ready.` })
+      setMessage({ success: `${data.team1} v ${data.team2} is ready. ` +
+        'Enter its line-ups under Manage, before the first ball.' })
       setForm(BLANK)
       await onCreated(data)
     } catch (error) {

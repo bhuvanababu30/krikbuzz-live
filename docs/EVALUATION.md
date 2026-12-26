@@ -24,9 +24,11 @@ measured on a public server yet.
 
 | Check | SQLite | PostgreSQL 17.7 |
 |---|---|---|
-| API tests (`tests/`) | 473 of 473 passed | 473 of 473 passed |
-| Whole site in Chrome (`frontend/e2e/`) | 23 of 23 passed | 23 of 23 passed |
-| Website logic tests, lint, production build | 12 of 12 passed, no errors, built | – |
+| API tests (`tests/`) | 476 of 476 passed | 473 of 473 passed* |
+| Whole site in Chrome (`frontend/e2e/`) | 25 of 25 passed | 23 of 23 passed* |
+| Website logic tests, lint, production build | 18 of 18 passed, no errors, built | – |
+
+\* Run before the line-up form and its five tests were added.
 
 **Production rehearsal.** The start command from `render.yaml`, in production
 mode, on PostgreSQL and behind an HTTPS proxy, with 50 fans on `wss://` for 45
@@ -144,6 +146,6 @@ Server and fans were on the same computer, so the internet adds to these times.
 4. Chat from two windows. Send six messages quickly to see the limit, then an
    insult to see it refused.
 5. Ask "Who is the top scorer?", then "Who won the toss?", which is not stored.
-6. Log in as the admin. Create a match, simulate it, stop it, and score a ball
+6. Log in as the admin. Create a match, enter its line-ups, simulate it, stop it, and score a ball
    by hand.
 7. Show that a fan has no **Manage** tab, and that the API answers `403`.

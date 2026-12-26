@@ -198,6 +198,30 @@ def test_line_up_validation(client, admin, match):
     assert client.put(url, json=LINEUPS, headers=admin).status_code == 400
 
 
+def test_line_ups_are_saved_in_order_and_kept_after_the_first_ball(
+        teams, client, admin, fan):
+    url = f"/api/matches/{teams.id}/lineups"
+    assert client.get(url, headers=fan).json() == LINEUPS
+    # They can be corrected until the first ball.
+    swapped = {"team1": LINEUPS["team1"][::-1], "team2": LINEUPS["team2"]}
+    assert client.put(url, json=swapped, headers=admin).status_code == 200
+    assert client.get(url, headers=fan).json() == swapped
+
+    teams.ball(**ball(batter="A11", non_striker="A10"))
+    refused = client.put(url, json=LINEUPS, headers=admin)
+    assert refused.status_code == 400
+    assert "after the first ball" in refused.json()["detail"]
+    assert client.get(url, headers=fan).json() == swapped
+    assert len(teams.get("balls")["balls"]) == 1
+
+
+def test_only_admins_can_set_line_ups(client, fan, match):
+    url = f"/api/matches/{match.id}/lineups"
+    assert client.put(url, json=LINEUPS, headers=fan).status_code == 403
+    assert client.put(url, json=LINEUPS).status_code == 401
+    assert client.get(url, headers=fan).json() == {"team1": [], "team2": []}
+
+
 def test_rules_need_state():
     with pytest.raises(RuleError):
         check_free_hit(True, "caught")

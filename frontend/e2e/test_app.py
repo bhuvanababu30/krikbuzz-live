@@ -213,6 +213,7 @@ def visit(site, new_page):
 SCORE = "[data-testid=score]"
 SITUATION = "[data-testid=situation]"
 PANEL = "[role=tabpanel]:not([hidden])"
+WARNING = "dialog[open]"
 
 
 # Logging in and out
@@ -560,11 +561,28 @@ def test_admin_runs_a_simulation(site, visit):
     page.sees(match_id, ".match-chip[aria-current]")
     page.sees("Kochi", ".score-line h1")
 
-    page.click("Manage")
+    # A new match opens where its line-ups are entered.
     page.sees("Not simulated yet", PANEL)
+    page.sees("Bowlers: 0 of at least 5", PANEL)
     page.fill("Seconds between balls", 0.2)
     page.click("Start simulation")
+
+    # Nothing is made up before the admin has agreed.
+    page.sees("This match has no line-ups", WARNING)
+    page.sees("created automatically", WARNING)
+    page.sees("cannot be changed", WARNING)
+    if os.environ.get("SCREENSHOTS"):
+        page.screenshot(f"{os.environ['SCREENSHOTS']}/warning.png")
+    page.click("Register line-ups")
+    assert page.text(WARNING) == ""
+    assert page.js("document.activeElement.id") == "lineup-team1-0"
+    assert site.call("GET", f"/matches/{match_id}/lineups")["team1"] == []
+
+    page.click("Start simulation")
+    page.sees("This match has no line-ups", WARNING)
+    page.click("Continue with placeholder players")
     page.sees("Running", PANEL)
+    page.sees("Kochi Player 11", ".lineup")
     page.sees("Stop it to score by hand", PANEL)
     wait_until(lambda: page.js("document.querySelectorAll('.mark').length") > 3,
                "simulated balls")
@@ -573,6 +591,110 @@ def test_admin_runs_a_simulation(site, visit):
     page.sees("Stopped", PANEL)
     assert site.call("GET", f"/matches/{match_id}/simulate")["status"] == "finished"
     page.sees("Record delivery", PANEL)
+
+
+def fill_team(page, team, names, bowlers=range(7, 12)):
+    for number, name in enumerate(names, 1):
+        page.fill(f"{team} player {number}", name)
+    for number in bowlers:
+        label = f"Bowls: {team} player {number}"
+        page.js(f"document.querySelector('[aria-label=\"{label}\"]').click()")
+
+
+def test_admin_registers_line_ups(site, visit):
+    page = visit(admin=True, width=360, height=740)
+    match_id = f"LINE_{uuid.uuid4().hex[:6]}"
+    page.click("Create a match")
+    page.fill("Match ID", match_id)
+    page.fill("Team batting first", "Kochi")
+    page.fill("Team batting second", "Pune")
+    page.click("Create match")
+    page.sees("Enter its line-ups under Manage")
+    page.sees("Bowlers: 0 of at least 5", PANEL)
+    first = [f"Kochi Batter {chr(65 + n)}" for n in range(11)]
+    second = [f"Pune Batter {chr(65 + n)}" for n in range(11)]
+    saved = lambda: site.call("GET", f"/matches/{match_id}/lineups")  # noqa: E731
+
+    # Every mistake is shown, and nothing is sent.
+    fill_team(page, "Kochi", first)
+    fill_team(page, "Pune", [first[0].upper(), "123", "", *second[3:]],
+              bowlers=range(8, 12))
+    page.click("Save line-ups")
+    page.sees("5 things need to be corrected", PANEL)
+    for problem in ("This name is entered twice", "A name needs letters",
+                    "Enter a name", "Choose at least 5 bowlers"):
+        page.sees(problem, PANEL)
+    assert page.js(PROBLEMS) == []
+    if os.environ.get("SCREENSHOTS"):
+        page.screenshot(f"{os.environ['SCREENSHOTS']}/lineup-form.png")
+    assert saved() == {"team1": [], "team2": []}
+
+    # The names survive another tab and a turned tablet.
+    page.click("Chat", "[role=tab]")
+    page.click("Manage", "[role=tab]")
+    page.resize(1280)
+    wait_until(lambda: page.js(
+        "document.querySelectorAll('[role=tablist]').length") == 2, "columns")
+    page.sees("Save line-ups", PANEL)
+    assert page.value("Kochi player 4") == first[3]
+    fill_team(page, "Pune", second, bowlers=[7])
+
+    page.block("*/lineups")
+    page.click("Save line-ups")
+    page.sees("Cannot reach the server", PANEL)
+    page.block()
+    page.click("Save line-ups")
+    page.sees("The line-ups are saved", PANEL)
+    expected = {
+        f"team{team}": [{"name": name, "is_bowler": n >= 7}
+                        for n, name in enumerate(names, 1)]
+        for team, names in ((1, first), (2, second))}
+    assert saved() == expected
+    page.sees(" ".join(first[:6]), ".lineup")
+    page.sees(f"{second[10]} Bowler", ".lineup")
+    assert page.js(PROBLEMS) == []
+    if os.environ.get("SCREENSHOTS"):
+        page.screenshot(f"{os.environ['SCREENSHOTS']}/lineup-saved.png")
+
+    # They can be corrected before the first ball, but not half-way.
+    page.click("Change line-ups")
+    page.fill("Kochi player 1", "Asha Rao")
+    page.click("Start simulation")
+    page.sees("Save or cancel your line-up changes first", PANEL)
+    page.click("Cancel")
+    page.sees(first[0], ".lineup")
+    page.click("Change line-ups")
+    page.fill("Kochi player 1", "Asha Rao")
+    page.click("Save line-ups")
+    page.sees("Asha Rao", ".lineup")
+    expected["team1"][0]["name"] = "Asha Rao"
+
+    # With line-ups there is no warning, and the real names play.
+    page.fill("Number of balls", 2)
+    page.fill("Seconds between balls", 0.2)
+    page.click("Start simulation")
+    page.sees("The first ball has been bowled", PANEL)
+    assert page.text(WARNING) == ""
+    assert not page.has("Change line-ups") and not page.has("Save line-ups")
+    balls = site.call("GET", f"/matches/{match_id}/balls")["balls"]
+    assert balls[0]["batter"] == "Asha Rao"
+    assert saved() == expected
+
+
+def test_started_matches_keep_their_players(match, visit):
+    """Scored by hand without line-ups: they are neither asked for nor made."""
+    match.ball(4)
+    before = match.get("balls")
+    page = visit(match.id, admin=True)
+    page.click("Manage")
+    page.sees("This match has no line-ups", PANEL)
+    page.sees("The first ball has been bowled", PANEL)
+    assert not page.has("Save line-ups")
+    page.click("Start simulation")
+    page.sees("started without line-ups", PANEL)
+    assert page.text(WARNING) == ""
+    assert match.get("balls") == before
+    assert match.get("lineups") == {"team1": [], "team2": []}
 
 
 def test_admin_scores_by_hand(match, visit):
@@ -607,12 +729,16 @@ def test_fans_and_admins_see_different_controls(site, match, visit):
     assert fan.has("Your message", ".chat-form")
     assert admin.has("Manage") and admin.has("Create a match")
     admin.sees("Only fans can post", PANEL)
+    admin.click("Manage")
+    admin.sees("Save line-ups", PANEL)
+    assert not fan.has("line-ups")
     admin.click("Predict")
     admin.sees("only fans can predict", PANEL)
     # Hiding a button is not security: the server refuses fans as well.
     token = fan.js("localStorage.getItem('krikbuzz_token')")
     for method, path in (("POST", "simulate"), ("DELETE", "simulate"),
-                         ("GET", "simulate"), ("POST", "balls")):
+                         ("GET", "simulate"), ("POST", "balls"),
+                         ("PUT", "lineups")):
         assert httpx.request(
             method, f"{site.api}/api/matches/{match.id}/{path}",
             headers={"Authorization": f"Bearer {token}"}).status_code == 403

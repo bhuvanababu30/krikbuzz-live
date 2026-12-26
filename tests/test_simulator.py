@@ -140,6 +140,22 @@ def test_simulate_without_a_body_plays_to_the_end(match):
     assert simulate(match).status_code == 400
 
 
+def test_simulation_keeps_registered_line_ups(match, admin):
+    url = f"/api/matches/{match.id}/lineups"
+    teams = {f"team{team}": [
+        {"name": f"{side}{n}", "is_bowler": n < 6} for n in range(1, 12)]
+        for team, side in ((1, "Kochi "), (2, "Pune "))}
+    match.client.put(url, json=teams, headers=admin).raise_for_status()
+    simulate(match, balls=3).raise_for_status()
+    simulator.claim_matches("me")
+    play(match.id, "me", 3)
+    assert match.client.get(url, headers=admin).json() == teams
+    balls = match.get("balls")["balls"]
+    assert len(balls) == 3
+    assert {ball["batter"][:6] for ball in balls} == {"Kochi "}
+    assert {ball["bowler"] for ball in balls} <= {f"Pune {n}" for n in range(1, 6)}
+
+
 def test_conflicts_are_refused(match, admin):
     assert simulate(match).status_code == 202
     assert simulate(match).status_code == 409

@@ -2,10 +2,11 @@ import { useId, useRef, useState } from 'react'
 
 // Every panel stays in the page, only hidden, so a half-typed message is not
 // lost by looking at another tab. Arrow keys, Home and End move between tabs.
-export default function Tabs({ label, tabs }) {
+// `first` is the tab to open at the start, if not the leftmost one.
+export default function Tabs({ label, tabs, first }) {
   const id = useId()
   const buttons = useRef({})
-  const [chosen, setChosen] = useState(tabs[0].key)
+  const [chosen, setChosen] = useState(first ?? tabs[0].key)
   const active = tabs.some((tab) => tab.key === chosen) ? chosen : tabs[0].key
 
   function handleKey(event) {

@@ -119,8 +119,10 @@ server stops asking for 30 seconds, and the built-in answers take over.
 - A token works until it expires (24 hours). Logging out only removes it from
   the browser, and changing a password does not cancel old tokens.
 - There is no email check and no password reset.
-- The website cannot edit or delete matches, change line-ups, end an innings
-  early, or show older demo games. The API can.
+- The website cannot edit or delete matches, end an innings early, or show
+  older demo games. The API can.
+- Only the website warns before a simulation makes up placeholder players. A
+  direct `POST /api/matches/{id}/simulate` makes them without asking.
 - The word filter covers common English, Hindi and Tamil insults, not all.
 - Fonts come from Google, so Google sees visitors' addresses.
 

@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import {
   CircleHelp, List, MessageCircle, Settings, Table, Target,
 } from 'lucide-react'
@@ -21,10 +21,13 @@ const subscribe = (onChange) => {
   return () => query.removeEventListener('change', onChange)
 }
 
-export default function MatchCentre({ match, user }) {
+// `justCreated` opens the Manage tab, where the line-ups are entered.
+export default function MatchCentre({ match, user, justCreated }) {
   const feed = useMatchFeed(match.id)
   const isWide = useSyncExternalStore(
     subscribe, () => window.matchMedia(WIDE).matches)
+  // Kept here, so turning a tablet does not lose half-entered line-ups.
+  const [lineupDraft, setLineupDraft] = useState(null)
   const { team1, team2, overs_limit: oversLimit } = match
   const { balls, summary } = feed
 
@@ -46,9 +49,12 @@ export default function MatchCentre({ match, user }) {
   if (user.role === 'admin') {
     following.push({
       key: 'manage', title: 'Manage', icon: Settings,
-      content: <AdminPanel match={match} game={game} />,
+      content: <AdminPanel match={match} game={game}
+        started={balls.length > 0} lineupDraft={lineupDraft}
+        onLineupDraft={setLineupDraft} />,
     })
   }
+  const first = justCreated && user.role === 'admin' ? 'manage' : undefined
   const joining = [
     { key: 'chat', title: 'Chat', icon: MessageCircle,
       content: <Chat matchId={match.id} user={user} messages={feed.chat}
@@ -69,11 +75,11 @@ export default function MatchCentre({ match, user }) {
       </p>
       {isWide ? (
         <div className="columns">
-          <Tabs label="Follow the match" tabs={following} />
+          <Tabs label="Follow the match" tabs={following} first={first} />
           <Tabs label="Join in" tabs={joining} />
         </div>
       ) : (
-        <Tabs label="Match" tabs={[...following, ...joining]} />
+        <Tabs label="Match" tabs={[...following, ...joining]} first={first} />
       )}
     </section>
   )

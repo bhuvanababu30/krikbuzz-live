@@ -7,7 +7,7 @@ overs, chat, and ask questions about the match. A demo match runs all the time.
 - **Predictions** for each over, with a leaderboard
 - **Fan chat** with a word filter, AI moderation and a rate limit
 - **AI commentary** and **Ask the Match**, checked against the stored score
-- **Admin tools**: create matches, simulate them, or score them by hand
+- **Admin tools**: create matches, enter line-ups, simulate them, or score them by hand
 
 | Part | Built with |
 |---|---|
@@ -128,7 +128,9 @@ automated: a new PostgreSQL database starts empty.
 - The match `demo` always runs, and starts again when it finishes. Each replay
   is a new *cycle*. Ball numbers keep increasing.
 - An admin can simulate any other match from its **Manage** tab, or with
-  `POST /api/matches/{id}/simulate`.
+  `POST /api/matches/{id}/simulate`. Enter the line-ups there first: they
+  cannot change after the first ball, and a match without them gets
+  placeholder players.
 - With several servers, only one scores each match. If it stops, another
   takes over within a few seconds.
 

@@ -27,6 +27,7 @@ export default function Dashboard({ user }) {
     fetchMatches, { everyMs: LIST_EVERY_MS })
   const [refreshing, setRefreshing] = useState(false)
   const [chosenId, setChosenId] = useState(matchInAddress)
+  const [createdId, setCreatedId] = useState('')
   const isAdmin = user.role === 'admin'
 
   async function refresh() {
@@ -84,11 +85,13 @@ export default function Dashboard({ user }) {
 
       {isAdmin && (
         <CreateMatch onCreated={async (match) => {
+          setCreatedId(match.id)
           await reload()
           choose(match.id)
         }} />
       )}
-      {selected && <MatchCentre key={selected.id} match={selected} user={user} />}
+      {selected && <MatchCentre key={selected.id} match={selected} user={user}
+        justCreated={selected.id === createdId} />}
     </div>
   )
 }
