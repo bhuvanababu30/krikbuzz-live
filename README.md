@@ -14,7 +14,21 @@ overs, chat, and ask questions about the match. A demo match runs all the time.
 | Website | React 19, Vite, axios, lucide-react |
 | API and live feed | Python 3.13, FastAPI, SQLAlchemy, Alembic |
 | Database | SQLite on your computer, PostgreSQL in production |
-| AI | Anthropic Claude (optional) |
+| AI | Anthropic Claude (optional, with built-in fallbacks) |
+
+## Live Demo
+
+| | Address |
+|---|---|
+| Website | [krikbuzz-live-zri4.onrender.com](https://krikbuzz-live-zri4.onrender.com/) |
+| API | [krikbuzz-live-api-3u31.onrender.com](https://krikbuzz-live-api-3u31.onrender.com/) |
+| API health check | [krikbuzz-live-api-3u31.onrender.com/api/health](https://krikbuzz-live-api-3u31.onrender.com/api/health) |
+
+The health check answers `{"status":"ok"}` when the API is running.
+
+**Exploring without admin access.** Sign up for a free fan account to follow
+the demo match, predict overs, chat and ask questions. Administrative actions,
+such as creating, simulating or scoring a match, need an admin account.
 
 More documents: [architecture and design](docs/ARCHITECTURE.md) ·
 [API](docs/API.md) · [deployment](docs/DEPLOYMENT.md) ·
@@ -25,7 +39,9 @@ More documents: [architecture and design](docs/ARCHITECTURE.md) ·
 You need Python 3.13 and Node 22 or newer. Commands are for Windows
 PowerShell; on macOS or Linux use `venv/bin/python` and `cp`.
 
-**1. The API**
+### 1. Backend setup
+
+From the project folder, create the Python environment and the settings file:
 
 ```powershell
 cd backend
@@ -34,22 +50,31 @@ venv\Scripts\python -m pip install -r requirements.txt
 copy .env.example .env
 ```
 
-Open `backend/.env` and set `JWT_SECRET_KEY`. This makes a good one:
+Generate a signing key:
 
 ```powershell
 venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Create the tables and start the server:
+Open `backend/.env` and set `JWT_SECRET_KEY` to the printed value. Then create
+the tables:
 
 ```powershell
 venv\Scripts\python -m alembic upgrade head
+```
+
+Start the server, and leave this terminal open:
+
+```powershell
 venv\Scripts\python -m uvicorn app.main:app --reload
 ```
 
-The API is now at http://127.0.0.1:8000, with a page to try it at `/docs`.
+The API is now at http://127.0.0.1:8000, with a page to try it at `/docs` and a
+health check at `/api/health`.
 
-**2. The website**, in a second terminal
+### 2. Frontend setup
+
+In a second terminal, from the project folder:
 
 ```powershell
 cd frontend
@@ -59,10 +84,14 @@ npm run dev
 
 Open http://localhost:5173 and sign up. New accounts are fans.
 
-**3. An admin account.** Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (12 characters
-or more) in `backend/.env`, then run this in `backend`:
+### 3. Admin account creation
+
+Only needed to manage matches. Set your own `ADMIN_EMAIL` and `ADMIN_PASSWORD`
+(12 characters or more) in `backend/.env`. Then, in another terminal, from the
+project folder:
 
 ```powershell
+cd backend
 venv\Scripts\python create_admin.py
 ```
 
@@ -97,17 +126,30 @@ the API (default `http://127.0.0.1:8000`). With an `https://` address the live
 feed uses `wss://`. Never put a secret in a `VITE_` setting: every visitor can
 read it.
 
-### Turning on the AI
+### AI features and fallbacks
 
-Put a key in `ANTHROPIC_API_KEY`, restart, and check it:
+The AI is optional. When `ANTHROPIC_API_KEY` is not set, every feature still
+works using built-in behaviour:
+
+| Feature | Without a key |
+|---|---|
+| Chat moderation | The word filter decides alone |
+| Ball commentary | Each ball gets a plain line made from its stored details |
+| Ask the Match | Built-in answers to common questions, from the stored score |
+
+**Status:** the automated tests use a stand-in for the AI. The integration has
+not yet been tested against the live Anthropic API, and this document does not
+claim that it is enabled in the deployed version.
+
+To turn it on, put your own key in `backend/.env` as `ANTHROPIC_API_KEY`,
+restart the server, and check it from `backend`:
 
 ```powershell
 venv\Scripts\python check_ai.py
 ```
 
-This sends about five tiny requests about a made-up match. Without a key
-everything still works, using a word filter, plain commentary and built-in
-answers.
+This sends about five tiny requests about a made-up match, which your Anthropic
+account pays for.
 
 ## Database and migrations
 
